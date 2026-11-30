@@ -1,0 +1,45 @@
+server:
+  port: ${SERVER_PORT:8080}
+  error:
+    include-message: never
+    include-stacktrace: never
+    include-binding-errors: never
+
+spring:
+  application:
+    name: gestacolhe
+  codec:
+    max-in-memory-size: 16KB
+  jackson:
+    deserialization:
+      fail-on-unknown-properties: true
+      fail-on-numbers-for-enums: true
+      fail-on-trailing-tokens: true
+      accept-float-as-int: false
+    parser:
+      strict-duplicate-detection: true
+    serialization:
+      write-dates-as-timestamps: false
+
+app:
+  cors:
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:4200}
+
+llm:
+  provider: ${LLM_PROVIDER:openai}
+  openai-api-key: ${OPENAI_API_KEY:}
+  model: ${LLM_MODEL:gpt-4.1-mini}
+  timeout-seconds: ${LLM_TIMEOUT_SECONDS:30}
+  max-iterations: ${AGENT_MAX_ITERATIONS:10}
+  max-output-tokens: ${LLM_MAX_OUTPUT_TOKENS:600}
+
+protocolos:
+  fuso: ${CLINICAL_TIME_ZONE:America/Fortaleza}
+  versao-risco: ${RISK_PROTOCOL_VERSION:candidato-1.0.0}
+  febre-celsius: ${RISK_FEVER_CELSIUS:38.0}
+  prenatal: ${PRENATAL_PROTOCOL:classpath:/protocols/prenatal-2026.json}
+
+logging:
+  level:
+    ai.koog: 'OFF'
+    io.ktor: 'OFF'

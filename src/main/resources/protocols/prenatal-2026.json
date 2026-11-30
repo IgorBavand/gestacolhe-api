@@ -1,0 +1,204 @@
+{
+  "versao": "prenatal-br-2026.1",
+  "itens": [
+    {
+      "id": "hemograma",
+      "nome": "Hemograma",
+      "categoria": "EXAME",
+      "periodoGestacional": "Primeiro trimestre ou primeira consulta",
+      "descricao": "Avaliação hematológica inicial.",
+      "condicoesIndicacao": "Revisar os resultados da gestação atual.",
+      "referencia": "https://www.gov.br/saude/pt-br/assuntos/saude-de-a-a-z/s/saude-da-mulher/publicacoes/caderneta-brasileira-das-gestantes.pdf",
+      "semanaInicial": 0,
+      "semanaFinal": 13,
+      "primeiraConsulta": true
+    },
+    {
+      "id": "abo-rh",
+      "nome": "Tipagem sanguínea ABO e fator Rh",
+      "categoria": "EXAME",
+      "periodoGestacional": "Primeiro trimestre ou primeira consulta",
+      "descricao": "Determinação do grupo sanguíneo e fator Rh.",
+      "condicoesIndicacao": "Revisar os resultados da gestação atual.",
+      "referencia": "https://www.gov.br/saude/pt-br/assuntos/saude-de-a-a-z/s/saude-da-mulher/publicacoes/caderneta-brasileira-das-gestantes.pdf",
+      "semanaInicial": 0,
+      "semanaFinal": 13,
+      "primeiraConsulta": true
+    },
+    {
+      "id": "sorologias",
+      "nome": "Rastreamento inicial de infecções",
+      "categoria": "EXAME",
+      "periodoGestacional": "Primeiro trimestre ou primeira consulta",
+      "descricao": "Revisar testes para sífilis, HIV, hepatites B e C, toxoplasmose e HTLV nas modalidades previstas na referência.",
+      "condicoesIndicacao": "Revisar os resultados da gestação atual.",
+      "referencia": "https://www.gov.br/saude/pt-br/assuntos/saude-de-a-a-z/s/saude-da-mulher/publicacoes/caderneta-brasileira-das-gestantes.pdf",
+      "semanaInicial": 0,
+      "semanaFinal": 13,
+      "primeiraConsulta": true
+    },
+    {
+      "id": "urina",
+      "nome": "Exame de urina tipo I",
+      "categoria": "EXAME",
+      "periodoGestacional": "Primeiro trimestre ou primeira consulta",
+      "descricao": "Avaliação urinária inicial.",
+      "condicoesIndicacao": "Revisar os resultados da gestação atual.",
+      "referencia": "https://www.gov.br/saude/pt-br/assuntos/saude-de-a-a-z/s/saude-da-mulher/publicacoes/caderneta-brasileira-das-gestantes.pdf",
+      "semanaInicial": 0,
+      "semanaFinal": 13,
+      "primeiraConsulta": true
+    },
+    {
+      "id": "urocultura",
+      "nome": "Urocultura com antibiograma",
+      "categoria": "EXAME",
+      "periodoGestacional": "Primeiro trimestre ou primeira consulta",
+      "descricao": "Rastreamento de bacteriúria assintomática.",
+      "condicoesIndicacao": "Revisar os resultados da gestação atual.",
+      "referencia": "https://www.gov.br/saude/pt-br/assuntos/saude-de-a-a-z/s/saude-da-mulher/publicacoes/caderneta-brasileira-das-gestantes.pdf",
+      "semanaInicial": 0,
+      "semanaFinal": 13,
+      "primeiraConsulta": true
+    },
+    {
+      "id": "glicemia",
+      "nome": "Glicemia em jejum",
+      "categoria": "EXAME",
+      "periodoGestacional": "Primeiro trimestre ou primeira consulta",
+      "descricao": "Rastreamento glicêmico inicial.",
+      "condicoesIndicacao": "Confirmar indicação conforme idade gestacional e resultados prévios.",
+      "referencia": "https://www.gov.br/saude/pt-br/assuntos/saude-de-a-a-z/s/saude-da-mulher/publicacoes/caderneta-brasileira-das-gestantes.pdf",
+      "semanaInicial": 0,
+      "semanaFinal": 13,
+      "primeiraConsulta": true,
+      "requerConfirmacaoIndicacao": true
+    },
+    {
+      "id": "hemograma-repeticao",
+      "nome": "Hemograma de controle",
+      "categoria": "EXAME",
+      "periodoGestacional": "28 a 30 semanas",
+      "descricao": "Repetição no início do terceiro trimestre.",
+      "condicoesIndicacao": "Revisar histórico da janela atual.",
+      "referencia": "https://linhasdecuidado.saude.gov.br/portal/pre-natal-baixo-risco/unidade-de-atencao-primaria/planejamento-terapeutico/",
+      "semanaInicial": 28,
+      "semanaFinal": 30
+    },
+    {
+      "id": "urocultura-repeticao",
+      "nome": "Urocultura com antibiograma de controle",
+      "categoria": "EXAME",
+      "periodoGestacional": "28 a 30 semanas",
+      "descricao": "Repetição do rastreamento.",
+      "condicoesIndicacao": "Revisar histórico da janela atual.",
+      "referencia": "https://linhasdecuidado.saude.gov.br/portal/pre-natal-baixo-risco/unidade-de-atencao-primaria/planejamento-terapeutico/",
+      "semanaInicial": 28,
+      "semanaFinal": 30
+    },
+    {
+      "id": "sifilis-repeticao",
+      "nome": "Rastreamento de sífilis de controle",
+      "categoria": "EXAME",
+      "periodoGestacional": "28 a 30 semanas",
+      "descricao": "Repetição do rastreamento.",
+      "condicoesIndicacao": "Revisar histórico da janela atual.",
+      "referencia": "https://linhasdecuidado.saude.gov.br/portal/pre-natal-baixo-risco/unidade-de-atencao-primaria/planejamento-terapeutico/",
+      "semanaInicial": 28,
+      "semanaFinal": 30
+    },
+    {
+      "id": "urina-repeticao",
+      "nome": "Exame de urina tipo I de controle",
+      "categoria": "EXAME",
+      "periodoGestacional": "Terceiro trimestre",
+      "descricao": "Revisão urinária no terceiro trimestre.",
+      "condicoesIndicacao": "Revisar resultados e contexto clínico.",
+      "referencia": "https://www.gov.br/saude/pt-br/assuntos/saude-de-a-a-z/s/saude-da-mulher/publicacoes/caderneta-brasileira-das-gestantes.pdf",
+      "semanaInicial": 28
+    },
+    {
+      "id": "glicemia-repeticao",
+      "nome": "Glicemia em jejum de controle",
+      "categoria": "EXAME",
+      "periodoGestacional": "Terceiro trimestre",
+      "descricao": "Revisão glicêmica no terceiro trimestre.",
+      "condicoesIndicacao": "Revisar resultados e contexto clínico.",
+      "referencia": "https://www.gov.br/saude/pt-br/assuntos/saude-de-a-a-z/s/saude-da-mulher/publicacoes/caderneta-brasileira-das-gestantes.pdf",
+      "semanaInicial": 28
+    },
+    {
+      "id": "hiv-repeticao",
+      "nome": "Rastreamento de HIV de controle",
+      "categoria": "EXAME",
+      "periodoGestacional": "Terceiro trimestre",
+      "descricao": "Repetição do rastreamento no terceiro trimestre.",
+      "condicoesIndicacao": "Revisar resultados e contexto clínico.",
+      "referencia": "https://www.gov.br/saude/pt-br/assuntos/saude-de-a-a-z/s/saude-da-mulher/publicacoes/caderneta-brasileira-das-gestantes.pdf",
+      "semanaInicial": 28
+    },
+    {
+      "id": "totg",
+      "nome": "TOTG com 75 g",
+      "categoria": "EXAME",
+      "periodoGestacional": "Preferencialmente entre 24 e 28 semanas",
+      "descricao": "Rastreamento de diabetes gestacional.",
+      "condicoesIndicacao": "Avaliar glicemia prévia, fatores de risco e primeira consulta tardia conforme a referência.",
+      "referencia": "https://linhasdecuidado.saude.gov.br/portal/pre-natal-baixo-risco/unidade-de-atencao-primaria/planejamento-terapeutico/",
+      "semanaInicial": 24,
+      "semanaFinal": 28,
+      "requerConfirmacaoIndicacao": true
+    },
+    {
+      "id": "egb",
+      "nome": "Pesquisa de Streptococcus do grupo B",
+      "categoria": "EXAME",
+      "periodoGestacional": "35 a 37 semanas",
+      "descricao": "Rastreamento de colonização.",
+      "condicoesIndicacao": "Confirmar oferta e indicação conforme rotina municipal.",
+      "referencia": "https://linhasdecuidado.saude.gov.br/portal/pre-natal-baixo-risco/unidade-de-atencao-primaria/planejamento-terapeutico/",
+      "semanaInicial": 35,
+      "semanaFinal": 37,
+      "requerConfirmacaoIndicacao": true
+    },
+    {
+      "id": "dtpa",
+      "nome": "Vacina dTpa",
+      "categoria": "IMUNIZACAO",
+      "periodoGestacional": "A partir de 20 semanas",
+      "descricao": "Uma dose em cada gestação.",
+      "condicoesIndicacao": "Revisar registro da gestação atual.",
+      "referencia": "https://www.gov.br/saude/pt-br/vacinacao/arquivos/calendario-nacional-de-vacinacao-gestante/view",
+      "semanaInicial": 20
+    },
+    {
+      "id": "hepatite-b",
+      "nome": "Vacina contra hepatite B",
+      "categoria": "IMUNIZACAO",
+      "periodoGestacional": "Desde a primeira consulta",
+      "descricao": "Revisão do esquema de três doses.",
+      "condicoesIndicacao": "Iniciar ou completar conforme histórico vacinal.",
+      "referencia": "https://www.gov.br/saude/pt-br/vacinacao/arquivos/calendario-nacional-de-vacinacao-gestante/view",
+      "requerConfirmacaoIndicacao": true
+    },
+    {
+      "id": "influenza",
+      "nome": "Vacina contra influenza",
+      "categoria": "IMUNIZACAO",
+      "periodoGestacional": "Durante a gestação",
+      "descricao": "Uma dose por temporada.",
+      "condicoesIndicacao": "Consultar registro da temporada vigente.",
+      "referencia": "https://www.gov.br/saude/pt-br/vacinacao/arquivos/calendario-nacional-de-vacinacao-gestante/view"
+    },
+    {
+      "id": "vsr",
+      "nome": "Vacina contra VSR",
+      "categoria": "IMUNIZACAO",
+      "periodoGestacional": "A partir de 28 semanas",
+      "descricao": "Uma dose em cada gestação.",
+      "condicoesIndicacao": "Revisar registro da gestação atual.",
+      "referencia": "https://www.gov.br/saude/pt-br/vacinacao/arquivos/calendario-nacional-de-vacinacao-gestante/view",
+      "semanaInicial": 28
+    }
+  ]
+}

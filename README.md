@@ -4,10 +4,15 @@ Protótipo de apoio à decisão para profissionais de enfermagem obstétrica. Us
 
 ## Execução local
 
-Pré-requisitos: JDK 21 e acesso ao Gradle Plugin Portal e ao Maven Central para a primeira compilação. O Wrapper usa Gradle 8.11.1. O projeto fixa Kotlin 2.3.10, Spring Boot 3.5.14, Koog 1.3.0 e Springdoc 2.8.13.
+Use JDK 21, Docker Compose para o PostgreSQL local e um provedor OIDC para autenticar a equipe. Copie `.env.example` para `.env` e configure:
+
+- `DATABASE_PASSWORD` com a senha do PostgreSQL. O Compose cria o banco `gestacolhe` e publica a porta apenas na interface local. Ajuste `DATABASE_URL` ao usar outra instância.
+- `OIDC_ISSUER_URI` com o emissor real do token de acesso e `OIDC_AUDIENCE` com a audiência que o provedor inclui em `aud`. Ao executar o backend no Compose, o endereço do emissor precisa ser acessível de dentro do contêiner.
+- `BOOTSTRAP_ADMIN_SUBJECT` com o valor exato de `sub` da conta administrativa autenticada nesse provedor. Na primeira inicialização, a aplicação cria a unidade e o vínculo administrativo. A mesma unidade não é recriada nem tem seus acessos reativados no restart. Remova o valor de bootstrap do ambiente após a provisão inicial.
+- `OPENAI_API_KEY` se quiser gerar rascunhos com IA. Sem chave, o registro inicial usa o SBAR determinístico.
 
 ```bash
-cp .env.example .env
+docker compose up -d postgres
 set -a
 . ./.env
 set +a
@@ -15,13 +20,11 @@ set +a
 ./gradlew bootRun
 ```
 
-`./gradlew test` executa a suíte sem chamadas reais ao provedor. Para usar o agente, configure `OPENAI_API_KEY` no ambiente. Os modelos devem constar no catálogo OpenAI do Koog e oferecer chamada de ferramentas e saída com esquema JSON. Sem chave, a triagem retorna os resultados determinísticos e sinaliza a indisponibilidade da IA.
+Para executar o backend e o PostgreSQL em contêineres, use `docker compose up --build`. O Flyway cria o esquema na inicialização. O volume do PostgreSQL conserva os registros entre reinicializações. Use `docker compose config --quiet` para validar o Compose sem imprimir variáveis sensíveis.
 
-```bash
-docker compose up --build
-```
+O login é feito no provedor OIDC. No frontend, use Authorization Code com PKCE e envie `Authorization: Bearer <access_token>` nas chamadas à API. Perfis e vínculos são consultados no PostgreSQL a partir do `sub` autenticado. Para testar manualmente, exporte `ADMIN_TOKEN` e `CLINICIAN_TOKEN` com os tokens de acesso das duas contas de teste. No Swagger, use **Authorize** com o token.
 
-O Compose publica na interface local. Use `docker compose config --quiet` para validar a configuração sem imprimir variáveis sensíveis. Se carregar um protocolo externo no contêiner, monte-o somente para leitura e aponte `PRENATAL_PROTOCOL` para `file:/caminho/no/container.json`.
+A suíte normal usa dados sintéticos e substitui os componentes externos nos testes HTTP. Para executar também o cenário de persistência, aponte `TEST_DATABASE_URL`, `TEST_DATABASE_USER` e `TEST_DATABASE_PASSWORD` para um banco PostgreSQL descartável e execute `./gradlew test`. O cenário aplica as migrações e grava registros sintéticos de teste.
 
 | Recurso | Endereço padrão |
 |---|---|
@@ -29,12 +32,52 @@ O Compose publica na interface local. Use `docker compose config --quiet` para v
 | Swagger UI | [localhost:8080/swagger-ui.html](http://localhost:8080/swagger-ui.html) |
 | OpenAPI JSON | [localhost:8080/v3/api-docs](http://localhost:8080/v3/api-docs) |
 
+## Fluxo assistencial em PostgreSQL
+
+As rotas abaixo usam `/api/v1`. As operações de unidade ficam em `/units/{unitId}`. O perfil `ADMIN` gerencia profissionais e o cadastro inicial do atendimento. O perfil `CLINICIAN` registra avaliações, acompanha o pré-natal e revisa o SBAR. Ambos podem cadastrar pacientes e consultar a fila de sua unidade.
+
+| Método e rota | Uso |
+|---|---|
+| `GET /me`, `GET /units` | Identidade autenticada e vínculos ativos |
+| `POST /units/{unitId}/professionals` | Cadastrar o profissional pelo `sub` de uma conta já criada no provedor |
+| `GET /units/{unitId}/professionals` | Listar profissionais da unidade |
+| `PUT /units/{unitId}/professionals/{id}/membership` | Alterar perfil e ativar ou desativar vínculo |
+| `POST /units/{unitId}/patients`, `GET /units/{unitId}/patients?search=...` | Cadastrar e buscar pacientes |
+| `GET` ou `PUT /units/{unitId}/patients/{id}` | Consultar ou corrigir cadastro |
+| `POST /units/{unitId}/encounters`, `GET /units/{unitId}/encounters?status=WAITING` | Abrir atendimento e consultar fila |
+| `GET /units/{unitId}/encounters/{id}` | Consultar atendimento e avaliações registradas |
+| `POST /units/{unitId}/encounters/{id}/claim` | Assumir atendimento em espera |
+| `POST /units/{unitId}/encounters/{id}/triages` | Registrar avaliação ou reavaliação |
+| `POST /units/{unitId}/encounters/{id}/close` | Encerrar atendimento triado |
+| `GET` ou `PUT /units/{unitId}/encounters/{id}/triages/{triageId}/sbar` | Consultar ou editar rascunho |
+| `POST .../sbar/approve`, `POST .../sbar/generate` | Aprovar versão ou gerar novo texto com IA |
+| `GET /units/{unitId}/patients/{id}/prenatal-cycles/{cycleId}/items` | Consultar histórico de uma gestação |
+| `PUT /units/{unitId}/patients/{id}/prenatal-cycles/{cycleId}/items/{itemId}` | Registrar situação de um item na gestação |
+
+1. Entre como administrador e use `GET /me` para obter o ID da unidade. Cadastre o profissional com `identitySubject`, `displayName`, `council`, `registration` e `registrationRegion`. O vínculo começa inativo. Após conferir o registro, envie `{"role":"CLINICIAN","active":true}` ao endpoint de vínculo.
+2. Busque a paciente para verificar duplicidades. Cadastre com `{"fullName":"Paciente sintética","birthDate":"1995-01-01"}`. Abra o atendimento com `{"patientId":"<uuid>"}`.
+3. Entre como profissional assistencial, assuma o atendimento com `POST .../claim` e registre a triagem. O cabeçalho `Idempotency-Key` recebe um UUID novo por avaliação. Em caso de retry da mesma avaliação, reenvie a mesma chave e o mesmo corpo. Alterações concorrentes recebem HTTP 409.
+4. Confira o SBAR, edite se necessário e aprove a versão retornada. A edição usa `version` e `content` com os campos `situation`, `background`, `assessment` e `recommendation`. A geração posterior e a aprovação recebem `{"version":0}` ou a versão atual. Após aprovação, o rascunho fica bloqueado para edição.
+
+```bash
+curl -sS "$BASE_URL/api/v1/units/$UNIT_ID/encounters/$ENCOUNTER_ID/triages" \
+  -H "Authorization: Bearer $CLINICIAN_TOKEN" \
+  -H "Idempotency-Key: $(uuidgen)" \
+  -H 'Content-Type: application/json' \
+  -d '{"clinicalData":{"queixaPrincipal":"Caso sintético","paSistolica":145,"paDiastolica":92}}'
+```
+
+Defina `BASE_URL=http://localhost:8080` e os IDs retornados pelas operações anteriores. A decisão profissional é opcional no registro. Para indicar divergência, envie `decision` com a cor e `decisionReason` com a justificativa. A sugestão determinística permanece no histórico. Para usar o histórico pré-natal persistido, informe `prenatalCycleId` na triagem. O cliente mantém um UUID por gestação. Os IDs dos itens seguem o catálogo. Os estados aceitos são `REALIZADO`, `NAO_REALIZADO` e `DESCONHECIDO`.
+
+O PostgreSQL guarda cadastro, fila, avaliações, versão atual do rascunho e metadados de auditoria de acesso. O nome e a data de nascimento do cadastro ficam fora dos dados enviados à IA. O primeiro fluxo atende a equipe interna. O portal e o login da paciente, o convite automático no provedor OIDC e a integração com prontuário ficam para fases posteriores.
+
 ## Requisições sintéticas
 
 Cefaleia e alterações visuais com PA 150/95 mmHg, registradas nos campos estruturados para que a regra candidata laranja seja acionada.
 
 ```bash
 curl -sS http://localhost:8080/api/v1/obstetricia/triagem \
+  -H "Authorization: Bearer $CLINICIAN_TOKEN" \
   -H 'Content-Type: application/json' \
   -d '{
     "queixaPrincipal":"Cefaleia intensa",
@@ -50,6 +93,7 @@ A IG varia com o relógio do servidor. Em 2026-11-30, o exemplo retorna 29 seman
 ```bash
 curl -sS http://localhost:8080/api/v1/obstetricia/triagem \
   -H 'Content-Type: application/json' \
+  -H "Authorization: Bearer $CLINICIAN_TOKEN" \
   -d '{"queixaPrincipal":"Desconforto leve relatado","temperatura":36.7}'
 ```
 
@@ -117,9 +161,9 @@ O catálogo `prenatal-br-2026.1` é carregado de [prenatal-2026.json](src/main/r
 
 ## Dados sensíveis e implantação clínica
 
-O contrato dispensa nome, CPF, endereço e prontuário. Dados de saúde vinculáveis continuam sensíveis. Use apenas texto clínico sintético no protótipo e evite identificadores em campos livres. O agente recebe queixa, sintomas e contexto clínico selecionado, com consultas de leitura aos resultados. Observações livres e identificadores técnicos ficam fora do prompt. A aplicação desativa logs de Koog/Ktor, evita registros de payloads e marca as respostas da API como `no-store`. O texto recebido fica em mensagem de usuário, a resposta tem contrato fechado e o modelo tem acesso somente às ferramentas autorizadas. Prompt injection e reprodução de dados inseridos em texto livre ainda exigem revisão humana e testes adversariais.
+A avaliação de triagem dispensa nome, CPF, endereço e prontuário. O cadastro de pacientes guarda nome e data de nascimento em uma tabela separada. Dados de saúde vinculáveis continuam sensíveis. Use apenas texto clínico sintético no protótipo e evite identificadores em campos livres. O agente recebe queixa, sintomas e contexto clínico selecionado, com consultas de leitura aos resultados. Observações livres e identificadores técnicos ficam fora do prompt. A aplicação desativa logs de Koog/Ktor, evita registros de payloads e marca as respostas da API como `no-store`. O texto recebido fica em mensagem de usuário, a resposta tem contrato fechado e o modelo tem acesso somente às ferramentas autorizadas. Prompt injection e reprodução de dados inseridos em texto livre ainda exigem revisão humana e testes adversariais.
 
-Antes de operação clínica, a instituição precisa validar protocolos e interface com enfermagem, definir autenticação e autorização por papel e unidade, TLS de entrada, gestão de segredos e limites por usuário, auditoria de acesso com proteção e retenção controlada, e avaliação de segurança, privacidade e conformidade. A avaliação deve abranger base legal, compartilhamento com o provedor, transferência internacional, retenção, descarte, resposta a incidentes e revisão dos registros SBAR. Controle o acesso ao Swagger em ambientes expostos.
+Antes de operação clínica, a instituição precisa validar protocolos e interface com enfermagem, validar a configuração de autenticação e autorização por papel e unidade, TLS de entrada, gestão de segredos e limites por usuário, auditoria de acesso com proteção e retenção controlada, e avaliação de segurança, privacidade e conformidade. A avaliação deve abranger base legal, compartilhamento com o provedor, transferência internacional, retenção, descarte, resposta a incidentes e revisão dos registros SBAR. Controle o acesso ao Swagger em ambientes expostos.
 
 ## Referências técnicas e evolução
 

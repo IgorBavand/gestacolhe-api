@@ -6,6 +6,16 @@ server:
     include-binding-errors: never
 
 spring:
+  datasource:
+    url: ${DATABASE_URL:jdbc:postgresql://localhost:5432/gestacolhe}
+    username: ${DATABASE_USER:gestacolhe}
+    password: ${DATABASE_PASSWORD:}
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          issuer-uri: ${OIDC_ISSUER_URI:http://localhost:8180/realms/gestacolhe}
+          audiences: ${OIDC_AUDIENCE:gestacolhe-api}
   application:
     name: gestacolhe
   codec:
@@ -13,6 +23,7 @@ spring:
   jackson:
     deserialization:
       fail-on-unknown-properties: true
+      fail-on-null-for-primitives: true
       fail-on-numbers-for-enums: true
       fail-on-trailing-tokens: true
       accept-float-as-int: false
@@ -22,6 +33,10 @@ spring:
       write-dates-as-timestamps: false
 
 app:
+  bootstrap:
+    admin-subject: ${BOOTSTRAP_ADMIN_SUBJECT:}
+    unit-id: ${BOOTSTRAP_UNIT_ID:00000000-0000-0000-0000-000000000001}
+    unit-name: ${BOOTSTRAP_UNIT_NAME:Unidade inicial}
   cors:
     allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:4200}
 

@@ -1,0 +1,79 @@
+package com.obstetrics.records
+
+import com.obstetrics.api.dto.TriageRequest
+import com.obstetrics.domain.enums.RiskClassification
+import com.obstetrics.domain.protocol.ItemHistory
+import kotlinx.coroutines.runBlocking
+import org.junit.jupiter.api.Assertions.*
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.test.context.DynamicPropertyRegistry
+import org.springframework.test.context.DynamicPropertySource
+import org.springframework.web.server.ResponseStatusException
+import java.time.LocalDate
+import java.util.UUID
+
+@SpringBootTest(properties = ["llm.openai-api-key=", "app.bootstrap.admin-subject="])
+@EnabledIfEnvironmentVariable(named = "TEST_DATABASE_URL", matches = "jdbc:postgresql:.*")
+class PostgresRecordsTest @Autowired constructor(
+    private val staff: StaffDirectory,
+    private val patients: PatientRecords,
+    private val encounters: EncounterRecords
+) {
+    @Test
+    fun `registers staff and runs an isolated patient encounter with replay and SBAR approval`() = runBlocking {
+        val unit = UUID.randomUUID()
+        val otherUnit = UUID.randomUUID()
+        val admin = "test-admin-$unit"
+        val otherAdmin = "test-admin-$otherUnit"
+        val clinician = "test-clinician-$unit"
+        staff.bootstrap(BootstrapProperties(admin, unit, "Unidade sintética A"))
+        staff.bootstrap(BootstrapProperties(otherAdmin, otherUnit, "Unidade sintética B"))
+        val professional = staff.create(admin, unit, CreateProfessional(
+            clinician, "Profissional sintético", "COREN", unit.toString(), "CE"
+        ))
+        assertFalse(professional.active)
+        assertTrue(staff.session(clinician).units.isEmpty())
+        staff.updateMembership(admin, unit, professional.id, UpdateMembership(UnitRole.CLINICIAN, true))
+
+        val patient = patients.create(admin, unit, WritePatient("Paciente sintética", LocalDate.of(1995, 1, 1)))
+        assertEquals(patient, patients.list(clinician, unit, "sintética", 20, 0).single())
+        assertEquals(403, assertThrows(ResponseStatusException::class.java) {
+            patients.get(clinician, otherUnit, patient.id)
+        }.statusCode.value())
+        assertEquals(404, assertThrows(ResponseStatusException::class.java) {
+            patients.get(otherAdmin, otherUnit, patient.id)
+        }.statusCode.value())
+
+        val cycle = UUID.randomUUID()
+        patients.updateHistory(clinician, unit, patient.id, cycle, "influenza", ItemHistory.COMPLETED)
+        val encounter = encounters.open(admin, unit, patient.id)
+        assertEquals(EncounterStatus.WAITING, encounter.status)
+        assertEquals(EncounterStatus.IN_TRIAGE, encounters.claim(clinician, unit, encounter.id).status)
+        val operation = UUID.randomUUID()
+        val request = RecordTriage(
+            TriageRequest("Caso sintético", systolicBloodPressure = 145, diastolicBloodPressure = 92), cycle
+        )
+        val saved = encounters.record(clinician, unit, encounter.id, operation, request)
+        assertEquals(RiskClassification.YELLOW, saved.result.riskClassification.color)
+        assertEquals(saved, encounters.record(clinician, unit, encounter.id, operation, request))
+        assertEquals(1, encounters.get(clinician, unit, encounter.id, 20, 0).triages.size)
+        assertEquals(
+            professional.id,
+            encounters.approveDraft(clinician, unit, encounter.id, saved.id, 0).approvedBy
+        )
+        assertEquals(EncounterStatus.CLOSED, encounters.close(clinician, unit, encounter.id).status)
+    }
+
+    companion object {
+        @JvmStatic
+        @DynamicPropertySource
+        fun database(registry: DynamicPropertyRegistry) {
+            registry.add("spring.datasource.url") { System.getenv("TEST_DATABASE_URL") }
+            registry.add("spring.datasource.username") { System.getenv("TEST_DATABASE_USER") ?: "gestacolhe" }
+            registry.add("spring.datasource.password") { System.getenv("TEST_DATABASE_PASSWORD") ?: "" }
+        }
+    }
+}

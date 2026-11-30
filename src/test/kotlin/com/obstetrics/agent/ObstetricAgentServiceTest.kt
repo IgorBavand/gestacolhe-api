@@ -70,5 +70,5 @@ class ObstetricAgentServiceTest {
     }
 
     private fun response(situation: String) =
-        """{"situacao":"$situacao","breveHistorico":"Histórico não informado","perguntasComplementares":["Quando começou?"]}"""
+        """{"situacao":"$situation","breveHistorico":"Histórico não informado","perguntasComplementares":["Quando começou?"]}"""
 }

@@ -44,7 +44,7 @@ data class GestationalDating(
     val requiresReview: Boolean
 ) {
     // Preserve both estimates for review under the institutional dating protocol.
-    @get:JsonProperty("estimativa")
+    @get:JsonProperty(value = "estimativa", access = JsonProperty.Access.READ_ONLY)
     val estimate: DatingEstimate? get() = if (requiresReview) null else lastMenstrualPeriod ?: ultrasound
 }
 

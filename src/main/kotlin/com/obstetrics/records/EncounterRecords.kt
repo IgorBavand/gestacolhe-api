@@ -1,0 +1,247 @@
+package com.obstetrics.records
+
+import com.fasterxml.jackson.databind.ObjectMapper
+import com.obstetrics.agent.AgentContext
+import com.obstetrics.agent.ObstetricAgentService
+import com.obstetrics.api.dto.SbarResponse
+import com.obstetrics.api.dto.TriageResponse
+import com.obstetrics.application.TriageService
+import com.obstetrics.domain.enums.RiskClassification
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.springframework.http.HttpStatus
+import org.springframework.jdbc.core.simple.JdbcClient
+import org.springframework.stereotype.Service
+import org.springframework.transaction.annotation.Transactional
+import org.springframework.transaction.support.TransactionTemplate
+import org.springframework.web.server.ResponseStatusException
+import java.sql.ResultSet
+import java.time.OffsetDateTime
+import java.util.UUID
+
+@Service
+class EncounterRecords(
+    private val jdbc: JdbcClient,
+    private val transactions: TransactionTemplate,
+    private val mapper: ObjectMapper,
+    private val staff: StaffDirectory,
+    private val patients: PatientRecords,
+    private val triage: TriageService,
+    private val agent: ObstetricAgentService
+) {
+    @Transactional
+    fun open(subject: String, unitId: UUID, patientId: UUID): Encounter {
+        val actor = staff.requireRole(subject, unitId, UnitRole.ADMIN, UnitRole.CLINICIAN)
+        patients.find(unitId, patientId)
+        val id = UUID.randomUUID()
+        jdbc.sql("""
+            INSERT INTO encounter (unit_id, id, patient_id, opened_by, status)
+            VALUES (:unit, :id, :patient, :actor, 'WAITING')
+        """).param("unit", unitId).param("id", id).param("patient", patientId).param("actor", actor.id).update()
+        staff.audit(unitId, actor.id, "ENCOUNTER_OPENED", id)
+        return encounter(unitId, id)
+    }
+
+    @Transactional
+    fun list(subject: String, unitId: UUID, status: EncounterStatus, limit: Int, offset: Int): List<Encounter> {
+        val actor = staff.requireRole(subject, unitId, UnitRole.ADMIN, UnitRole.CLINICIAN)
+        val encounters = jdbc.sql("""
+            SELECT * FROM encounter WHERE unit_id = :unit AND status = :status
+            ORDER BY opened_at, id LIMIT :limit OFFSET :offset
+        """).param("unit", unitId).param("status", status.name).param("limit", limit).param("offset", offset)
+            .query { rs, _ -> encounterRow(rs) }.list()
+        staff.audit(unitId, actor.id, "ENCOUNTERS_LISTED", null)
+        return encounters
+    }
+
+    @Transactional
+    fun get(subject: String, unitId: UUID, id: UUID, limit: Int, offset: Int): EncounterDetails {
+        val actor = staff.requireRole(subject, unitId, UnitRole.CLINICIAN)
+        val encounter = encounter(unitId, id)
+        val records = triageQuery(unitId, id, "ORDER BY created_at DESC, id LIMIT :limit OFFSET :offset")
+            .param("limit", limit).param("offset", offset).query { rs, _ -> triageRow(rs) }.list()
+        staff.audit(unitId, actor.id, "ENCOUNTER_VIEWED", id)
+        return EncounterDetails(encounter, records)
+    }
+
+    @Transactional
+    fun claim(subject: String, unitId: UUID, id: UUID): Encounter {
+        val actor = staff.requireRole(subject, unitId, UnitRole.CLINICIAN)
+        val current = encounter(unitId, id, lock = true)
+        if (current.status == EncounterStatus.IN_TRIAGE && current.assignedTo == actor.id) return current
+        if (current.status != EncounterStatus.WAITING) conflict()
+        jdbc.sql("""
+            UPDATE encounter SET status = 'IN_TRIAGE', assigned_to = :actor, version = version + 1
+            WHERE unit_id = :unit AND id = :id
+        """).param("actor", actor.id).param("unit", unitId).param("id", id).update()
+        staff.audit(unitId, actor.id, "ENCOUNTER_CLAIMED", id)
+        return encounter(unitId, id)
+    }
+
+    @Transactional
+    fun close(subject: String, unitId: UUID, id: UUID): Encounter {
+        val actor = staff.requireRole(subject, unitId, UnitRole.CLINICIAN)
+        val current = encounter(unitId, id, lock = true)
+        if (current.assignedTo != actor.id) forbidden()
+        if (current.status == EncounterStatus.CLOSED) return current
+        if (current.status != EncounterStatus.TRIAGED) conflict()
+        jdbc.sql("""
+            UPDATE encounter SET status = 'CLOSED', closed_at = now(), version = version + 1
+            WHERE unit_id = :unit AND id = :id
+        """).param("unit", unitId).param("id", id).update()
+        staff.audit(unitId, actor.id, "ENCOUNTER_CLOSED", id)
+        return encounter(unitId, id)
+    }
+
+    suspend fun record(subject: String, unitId: UUID, id: UUID, operationId: UUID, request: RecordTriage): SavedTriage {
+        val snapshot = withContext(Dispatchers.IO) {
+            val actor = staff.requireRole(subject, unitId, UnitRole.CLINICIAN)
+            val current = encounter(unitId, id)
+            val existing = replay(unitId, id, operationId, actor.id, request)
+            if (existing != null) return@withContext Triple(current, request.clinicalData, existing)
+            requireAssignment(current, actor.id)
+            val history = request.prenatalCycleId?.let { patients.history(unitId, current.patientId, it) }
+            val input = if (history == null) request.clinicalData else request.clinicalData.copy(prenatalHistory = history)
+            Triple(current, input, null)
+        }
+        snapshot.third?.let { return it }
+        val result = triage.triage(snapshot.second)
+        val reason = request.decisionReason?.trim()?.takeIf(String::isNotEmpty)
+        require(request.decision == null || request.decision == result.riskClassification.color || reason != null) {
+            "Informe o motivo da divergência da classificação."
+        }
+        return withContext(Dispatchers.IO) {
+            transactions.execute {
+                val actor = staff.requireRole(subject, unitId, UnitRole.CLINICIAN)
+                val current = encounter(unitId, id, lock = true)
+                replay(unitId, id, operationId, actor.id, request)?.let { return@execute it }
+                requireAssignment(current, actor.id)
+                if (current.version != snapshot.first.version) conflict()
+                val triageId = UUID.randomUUID()
+                val saved = jdbc.sql("""
+                    INSERT INTO triage_record (unit_id, encounter_id, id, professional_id, operation_id,
+                                               clinical_input, result, decision, decision_reason)
+                    VALUES (:unit, :encounter, :id, :actor, :operation, CAST(:input AS jsonb),
+                            CAST(:result AS jsonb), :decision, :reason)
+                    RETURNING *
+                """).param("unit", unitId).param("encounter", id).param("id", triageId).param("actor", actor.id)
+                    .param("operation", operationId).param("input", mapper.writeValueAsString(request))
+                    .param("result", mapper.writeValueAsString(result)).param("decision", request.decision?.name)
+                    .param("reason", reason).query { rs, _ -> triageRow(rs) }.single()
+                jdbc.sql("""
+                    INSERT INTO sbar_draft (unit_id, encounter_id, triage_id, content, updated_by)
+                    VALUES (:unit, :encounter, :triage, CAST(:content AS jsonb), :actor)
+                """).param("unit", unitId).param("encounter", id).param("triage", triageId)
+                    .param("content", mapper.writeValueAsString(result.sbar)).param("actor", actor.id).update()
+                jdbc.sql("""
+                    UPDATE encounter SET status = 'TRIAGED', version = version + 1 WHERE unit_id = :unit AND id = :id
+                """).param("unit", unitId).param("id", id).update()
+                staff.audit(unitId, actor.id, "TRIAGE_RECORDED", triageId)
+                saved
+            } ?: error("Triage transaction did not produce a result.")
+        }
+    }
+
+    @Transactional
+    fun draft(subject: String, unitId: UUID, id: UUID, triageId: UUID): SbarDraft {
+        val actor = staff.requireRole(subject, unitId, UnitRole.CLINICIAN)
+        return draftRow(unitId, id, triageId).also { staff.audit(unitId, actor.id, "SBAR_VIEWED", triageId) }
+    }
+
+    @Transactional
+    fun editDraft(subject: String, unitId: UUID, id: UUID, triageId: UUID, request: EditDraft): SbarDraft {
+        val actor = staff.requireRole(subject, unitId, UnitRole.CLINICIAN)
+        return updateDraft(unitId, id, triageId, actor.id, request.version, request.content.toSbar())
+    }
+
+    @Transactional
+    fun approveDraft(subject: String, unitId: UUID, id: UUID, triageId: UUID, version: Long): SbarDraft {
+        val actor = staff.requireRole(subject, unitId, UnitRole.CLINICIAN)
+        return updateDraft(unitId, id, triageId, actor.id, version, null)
+    }
+
+    suspend fun generateDraft(subject: String, unitId: UUID, id: UUID, triageId: UUID, version: Long): SbarDraft {
+        val (request, result, draft) = withContext(Dispatchers.IO) {
+            staff.requireRole(subject, unitId, UnitRole.CLINICIAN)
+            val draft = draftRow(unitId, id, triageId)
+            if (draft.version != version || draft.approvedAt != null) conflict()
+            triageQuery(unitId, id, "AND id = :id").param("id", triageId).query { rs, _ ->
+                Triple(mapper.readValue(rs.getString("clinical_input"), RecordTriage::class.java).clinicalData,
+                    triageRow(rs).result, draft)
+            }.single()
+        }
+        val pressure = if (request.systolicBloodPressure == null && request.diastolicBloodPressure == null) null else
+            "${request.systolicBloodPressure ?: "?"}/${request.diastolicBloodPressure ?: "?"} mmHg"
+        val narrative = agent.generate(AgentContext(
+            request.chiefComplaint.trim(), request.reportedSymptoms, pressure, request.heartRate,
+            request.temperature, result.dating, result.riskClassification, result.prenatalChecklist
+        )) ?: throw ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Geração por IA indisponível.")
+        return withContext(Dispatchers.IO) {
+            transactions.execute {
+                val actor = staff.requireRole(subject, unitId, UnitRole.CLINICIAN)
+                updateDraft(unitId, id, triageId, actor.id, version,
+                    draft.content.copy(situation = narrative.situation, background = narrative.background))
+            } ?: error("Draft transaction did not produce a result.")
+        }
+    }
+
+    private fun updateDraft(unitId: UUID, id: UUID, triageId: UUID, actor: UUID, version: Long, content: SbarResponse?): SbarDraft {
+        draftRow(unitId, id, triageId)
+        val update = if (content == null) "approved_by = :actor, approved_at = now()"
+            else "content = CAST(:content AS jsonb), updated_by = :actor"
+        val query = jdbc.sql("""
+            UPDATE sbar_draft SET $update, version = version + 1
+            WHERE unit_id = :unit AND encounter_id = :encounter AND triage_id = :triage
+              AND version = :version AND approved_at IS NULL
+        """).param("unit", unitId).param("encounter", id).param("triage", triageId)
+            .param("version", version).param("actor", actor)
+        if (content != null) query.param("content", mapper.writeValueAsString(content))
+        if (query.update() == 0) conflict()
+        staff.audit(unitId, actor, if (content == null) "SBAR_APPROVED" else "SBAR_UPDATED", triageId)
+        return draftRow(unitId, id, triageId)
+    }
+
+    private fun draftRow(unitId: UUID, id: UUID, triageId: UUID): SbarDraft = jdbc.sql("""
+        SELECT * FROM sbar_draft WHERE unit_id = :unit AND encounter_id = :encounter AND triage_id = :triage
+    """).param("unit", unitId).param("encounter", id).param("triage", triageId).query { rs, _ ->
+        SbarDraft(mapper.readValue(rs.getString("content"), SbarResponse::class.java), rs.getLong("version"),
+            rs.getObject("approved_by", UUID::class.java), rs.getObject("approved_at", OffsetDateTime::class.java))
+    }.optional().orElse(null) ?: missing()
+
+    private fun requireAssignment(encounter: Encounter, actor: UUID) {
+        if (encounter.assignedTo != actor) forbidden()
+        if (encounter.status !in setOf(EncounterStatus.IN_TRIAGE, EncounterStatus.TRIAGED)) conflict()
+    }
+
+    private fun encounter(unitId: UUID, id: UUID, lock: Boolean = false): Encounter {
+        val locking = if (lock) "FOR UPDATE" else ""
+        return jdbc.sql("SELECT * FROM encounter WHERE unit_id = :unit AND id = :id $locking")
+            .param("unit", unitId).param("id", id).query { rs, _ -> encounterRow(rs) }.optional().orElse(null) ?: missing()
+    }
+
+    private fun encounterRow(rs: ResultSet) = Encounter(
+        rs.getObject("id", UUID::class.java), rs.getObject("patient_id", UUID::class.java),
+        EncounterStatus.valueOf(rs.getString("status")), rs.getObject("assigned_to", UUID::class.java),
+        rs.getLong("version"), rs.getObject("opened_at", OffsetDateTime::class.java),
+        rs.getObject("closed_at", OffsetDateTime::class.java)
+    )
+
+    private fun triageQuery(unitId: UUID, id: UUID, clause: String) =
+        jdbc.sql("SELECT * FROM triage_record WHERE unit_id = :unit AND encounter_id = :encounter $clause")
+            .param("unit", unitId).param("encounter", id)
+
+    private fun replay(unitId: UUID, id: UUID, operationId: UUID, actor: UUID, request: RecordTriage): SavedTriage? =
+        triageQuery(unitId, id, "AND operation_id = :operation").param("operation", operationId).query { rs, _ ->
+            if (actor != rs.getObject("professional_id", UUID::class.java) ||
+                request != mapper.readValue(rs.getString("clinical_input"), RecordTriage::class.java)
+            ) conflict()
+            triageRow(rs)
+        }.optional().orElse(null)
+
+    private fun triageRow(rs: ResultSet) = SavedTriage(
+        rs.getObject("id", UUID::class.java), rs.getObject("professional_id", UUID::class.java),
+        mapper.readValue(rs.getString("result"), TriageResponse::class.java),
+        rs.getString("decision")?.let(RiskClassification::valueOf), rs.getString("decision_reason"),
+        rs.getObject("created_at", OffsetDateTime::class.java)
+    )
+}

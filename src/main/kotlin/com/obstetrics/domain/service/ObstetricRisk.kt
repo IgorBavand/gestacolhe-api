@@ -38,12 +38,13 @@ data class RiskResult(
     @param:JsonProperty("versaoProtocolo")
     val protocolVersion: String
 ) {
+    @get:JsonProperty(access = JsonProperty.Access.READ_ONLY)
     val status: String get() = if (color == null) "INCONCLUSIVA" else "SUGERIDA"
-    @get:JsonProperty("prioridade")
+    @get:JsonProperty(value = "prioridade", access = JsonProperty.Access.READ_ONLY)
     val priority: Int? get() = color?.priority
-    @get:JsonProperty("descricao")
+    @get:JsonProperty(value = "descricao", access = JsonProperty.Access.READ_ONLY)
     val description: String? get() = color?.description
-    @get:JsonProperty("tempoAlvoMinutos")
+    @get:JsonProperty(value = "tempoAlvoMinutos", access = JsonProperty.Access.READ_ONLY)
     val targetMinutes: Int? get() = color?.targetMinutes
 }
 

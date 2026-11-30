@@ -1,9 +1,36 @@
 services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: ${DATABASE_NAME:-gestacolhe}
+      POSTGRES_USER: ${DATABASE_USER:-gestacolhe}
+      POSTGRES_PASSWORD: ${DATABASE_PASSWORD:?Defina DATABASE_PASSWORD no arquivo .env}
+    ports:
+      - "127.0.0.1:${DATABASE_PORT:-5432}:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+
   gestacolhe:
     build: .
+    depends_on:
+      postgres:
+        condition: service_healthy
     ports:
       - "127.0.0.1:${SERVER_PORT:-8080}:${SERVER_PORT:-8080}"
     environment:
+      DATABASE_URL: jdbc:postgresql://postgres:5432/${DATABASE_NAME:-gestacolhe}
+      DATABASE_USER: ${DATABASE_USER:-gestacolhe}
+      DATABASE_PASSWORD: ${DATABASE_PASSWORD:?Defina DATABASE_PASSWORD no arquivo .env}
+      OIDC_ISSUER_URI: ${OIDC_ISSUER_URI:?Defina OIDC_ISSUER_URI no arquivo .env}
+      OIDC_AUDIENCE: ${OIDC_AUDIENCE:-gestacolhe-api}
+      BOOTSTRAP_ADMIN_SUBJECT: ${BOOTSTRAP_ADMIN_SUBJECT:-}
+      BOOTSTRAP_UNIT_ID: ${BOOTSTRAP_UNIT_ID:-00000000-0000-0000-0000-000000000001}
+      BOOTSTRAP_UNIT_NAME: ${BOOTSTRAP_UNIT_NAME:-Unidade inicial}
       SERVER_PORT: ${SERVER_PORT:-8080}
       LLM_PROVIDER: ${LLM_PROVIDER:-openai}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
@@ -16,3 +43,6 @@ services:
       RISK_PROTOCOL_VERSION: ${RISK_PROTOCOL_VERSION:-candidato-1.0.0}
       RISK_FEVER_CELSIUS: ${RISK_FEVER_CELSIUS:-38.0}
       PRENATAL_PROTOCOL: ${PRENATAL_PROTOCOL:-classpath:/protocols/prenatal-2026.json}
+
+volumes:
+  postgres-data:

@@ -33,11 +33,11 @@ llm:
   max-iterations: ${AGENT_MAX_ITERATIONS:10}
   max-output-tokens: ${LLM_MAX_OUTPUT_TOKENS:600}
 
-protocolos:
-  fuso: ${CLINICAL_TIME_ZONE:America/Fortaleza}
-  versao-risco: ${RISK_PROTOCOL_VERSION:candidato-1.0.0}
-  febre-celsius: ${RISK_FEVER_CELSIUS:38.0}
-  prenatal: ${PRENATAL_PROTOCOL:classpath:/protocols/prenatal-2026.json}
+protocols:
+  time-zone: ${CLINICAL_TIME_ZONE:America/Fortaleza}
+  risk-version: ${RISK_PROTOCOL_VERSION:candidato-1.0.0}
+  fever-celsius: ${RISK_FEVER_CELSIUS:38.0}
+  prenatal-location: ${PRENATAL_PROTOCOL:classpath:/protocols/prenatal-2026.json}
 
 logging:
   level:

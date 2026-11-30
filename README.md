@@ -53,14 +53,14 @@ curl -sS http://localhost:8080/api/v1/obstetricia/triagem \
   -d '{"queixaPrincipal":"Desconforto leve relatado","temperatura":36.7}'
 ```
 
-A API usa datas ISO, pressão em mmHg, frequência em bpm e temperatura em °C. `queixaPrincipal` é obrigatória. `sinaisClinicos` usa chaves do enum `Sinal` e valores `PRESENTE`, `AUSENTE` ou `DESCONHECIDO`. `historicoPreNatal` usa IDs do protocolo e valores `REALIZADO`, `NAO_REALIZADO` ou `DESCONHECIDO`. As ações de repetição têm IDs próprios. Inconsistências retornam HTTP 400. Corpos limitados a 16 KiB retornam HTTP 413 quando excedem o limite. A resposta fornece `X-Request-Id` para correlação técnica.
+A API usa datas ISO, pressão em mmHg, frequência em bpm e temperatura em °C. `queixaPrincipal` é obrigatória. `sinaisClinicos` usa chaves do enum `ClinicalSign` e valores `PRESENTE`, `AUSENTE` ou `DESCONHECIDO`. `historicoPreNatal` usa IDs do protocolo e valores `REALIZADO`, `NAO_REALIZADO` ou `DESCONHECIDO`. As ações de repetição têm IDs próprios. Inconsistências retornam HTTP 400. Corpos limitados a 16 KiB retornam HTTP 413 quando excedem o limite. A resposta fornece `X-Request-Id` para correlação técnica.
 
 ## Arquitetura
 
 ```mermaid
 flowchart LR
   U[Frontend Angular ou mobile] -->|HTTP JSON| C[Controller WebFlux]
-  C --> S[TriagemService]
+  C --> S[TriageService]
   S --> K[Domínio Kotlin]
   S -->|Chamada suspend| A[AIAgent Koog]
   A --> T[ToolRegistry com três ToolSets]
@@ -71,7 +71,7 @@ flowchart LR
 ```mermaid
 sequenceDiagram
   participant F as Frontend
-  participant S as Controller e TriagemService
+  participant S as Controller e TriageService
   participant K as Domínio Kotlin
   participant A as Koog
   participant L as OpenAI

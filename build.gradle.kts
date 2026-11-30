@@ -4,7 +4,7 @@ plugins {
     id("org.springframework.boot") version "3.5.14"
 }
 
-group = "com.obstetricia"
+group = "com.obstetrics"
 version = "0.1.0"
 
 repositories { mavenCentral() }

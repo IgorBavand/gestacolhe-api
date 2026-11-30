@@ -1,4 +1,4 @@
-package com.obstetrics.tools
+package com.obstetrics.agent.tools
 
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import com.obstetrics.domain.enums.RiskClassification

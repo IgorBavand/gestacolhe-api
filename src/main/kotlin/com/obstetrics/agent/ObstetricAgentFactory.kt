@@ -13,9 +13,9 @@ import ai.koog.prompt.llm.LLMCapability
 import ai.koog.prompt.params.LLMParams
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.obstetrics.config.LlmConfig
-import com.obstetrics.tools.GestationalAgeTools
-import com.obstetrics.tools.ObstetricRiskTools
-import com.obstetrics.tools.PrenatalChecklistTools
+import com.obstetrics.agent.tools.GestationalAgeTools
+import com.obstetrics.agent.tools.ObstetricRiskTools
+import com.obstetrics.agent.tools.PrenatalChecklistTools
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json

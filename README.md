@@ -138,7 +138,7 @@ sequenceDiagram
 
 - `domain` contém datação, classificação, modelos e protocolo pré-natal. `application` combina os resultados. `api` contém o contrato e os erros.
 - `agent` configura o agente embarcado e valida o JSON recebido. Cada atendimento tem execução e registro próprios. O backend redige Avaliação e Recomendação do SBAR e fornece os resultados clínicos determinísticos da execução. O agente rascunha Situação, Breve Histórico e perguntas.
-- `tools` publica consultas somente leitura ao resultado já calculado de cada atendimento. O modelo invoca as ferramentas sem fornecer datas ou alterar sinais. `config` centraliza configuração, CORS e OpenAPI.
+- `agent/tools` publica consultas somente leitura ao resultado já calculado de cada atendimento. O modelo invoca as ferramentas sem fornecer datas ou alterar sinais. `config` centraliza configuração, CORS e OpenAPI.
 - O timeout cobre toda a execução do agente. O cliente Koog permite até duas tentativas por chamada em falhas transitórias. O limite de iterações restringe o grafo e `LLM_MAX_OUTPUT_TOKENS` limita a geração por chamada.
 
 ## Regras clínicas e fontes

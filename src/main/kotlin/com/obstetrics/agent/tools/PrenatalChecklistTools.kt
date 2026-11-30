@@ -1,4 +1,4 @@
-package com.obstetrics.tools
+package com.obstetrics.agent.tools
 
 import ai.koog.agents.core.tools.annotations.LLMDescription
 import ai.koog.agents.core.tools.annotations.Tool

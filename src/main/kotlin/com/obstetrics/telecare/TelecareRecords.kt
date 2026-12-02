@@ -47,6 +47,24 @@ class TelecareRecords(private val jdbc: JdbcClient, private val staff: StaffDire
         return patientActive(subject, unitId) ?: conflict()
     }
 
+    fun patientHistory(subject: String, limit: Int, offset: Int): PatientConsultationHistory {
+        val consultations = jdbc.sql("""
+            SELECT t.id, u.name AS unit_name, t.status, t.requested_at
+            FROM patient_identity p
+            JOIN teleconsultation t ON t.unit_id = p.unit_id AND t.patient_id = p.patient_id
+            JOIN care_unit u ON u.id = t.unit_id
+            WHERE p.subject = :subject AND t.status IN ('CLOSED', 'CANCELLED')
+            ORDER BY t.requested_at DESC, t.id DESC
+            LIMIT :limit OFFSET :offset
+        """).param("subject", subject).param("limit", limit + 1).param("offset", offset)
+            .query { rs, _ ->
+                PatientConsultationSummary(rs.getObject("id", UUID::class.java), rs.getString("unit_name"),
+                    TeleconsultationStatus.valueOf(rs.getString("status")),
+                    rs.getObject("requested_at", OffsetDateTime::class.java))
+            }.list()
+        return PatientConsultationHistory(consultations.take(limit), consultations.size > limit)
+    }
+
     fun patientActive(subject: String, unitId: UUID): Teleconsultation? =
         patientActiveRecord(subject, unitId)?.patientView()
 

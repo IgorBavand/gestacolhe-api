@@ -26,6 +26,14 @@ class TelecareController(private val records: TelecareRecords, private val video
     @GetMapping("/telecare/patient/units")
     suspend fun units(@AuthenticationPrincipal jwt: Jwt) = database { records.patientUnits(jwt.subject) }
 
+    @GetMapping("/telecare/patient/history")
+    suspend fun patientHistory(@AuthenticationPrincipal jwt: Jwt,
+        @RequestParam(defaultValue = "10") limit: Int, @RequestParam(defaultValue = "0") offset: Int) =
+        database {
+            require(limit in 1..50 && offset >= 0) { "Paginação inválida." }
+            records.patientHistory(jwt.subject, limit, offset)
+        }
+
     @PostMapping("/units/{unitId}/telecare/patient/queue")
     suspend fun enter(@AuthenticationPrincipal jwt: Jwt, @PathVariable unitId: UUID): Teleconsultation =
         database { records.enterQueue(jwt.subject, unitId) }

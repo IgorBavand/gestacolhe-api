@@ -121,6 +121,30 @@ class PostgresRecordsTest @Autowired constructor(
         assertNull(telecare.patientActive(patient, unit))
     }
 
+    @Test
+    fun `paginates patient consultation history across linked units without exposing other patients`() {
+        val firstUnit = UUID.randomUUID()
+        val secondUnit = UUID.randomUUID()
+        val subject = "history-patient-$firstUnit"
+        val encounters = listOf(firstUnit, secondUnit).mapIndexed { index, unit ->
+            val admin = "history-admin-$unit"
+            staff.bootstrap(BootstrapProperties(admin, unit, "Unidade sintética ${index + 1}"))
+            val patient = patients.create(admin, unit, WritePatient("Paciente sintética", LocalDate.of(1995, 1, 1)))
+            telecare.bindIdentity(admin, unit, patient.id, subject)
+            val completed = telecare.enterQueue(subject, unit)
+            telecare.cancel(subject, unit, completed.id)
+            telecare.enterQueue(subject, unit)
+            completed.id
+        }
+        val firstPage = telecare.patientHistory(subject, 1, 0)
+        assertTrue(firstPage.hasMore)
+        val secondPage = telecare.patientHistory(subject, 1, 1)
+        assertFalse(secondPage.hasMore)
+        assertEquals(encounters.toSet(), (firstPage.consultations + secondPage.consultations).map { it.id }.toSet())
+        assertTrue((firstPage.consultations + secondPage.consultations).all { it.status == TeleconsultationStatus.CANCELLED })
+        assertTrue(telecare.patientHistory("unlinked-$subject", 10, 0).consultations.isEmpty())
+    }
+
     companion object {
         @JvmStatic
         @DynamicPropertySource

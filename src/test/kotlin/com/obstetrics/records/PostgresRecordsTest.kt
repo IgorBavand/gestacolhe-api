@@ -84,10 +84,20 @@ class PostgresRecordsTest @Autowired constructor(
         staff.updateMembership(admin, unit, clinician.id, UpdateMembership(UnitRole.CLINICIAN, true))
         val patientRecord = patients.create(admin, unit, WritePatient("Paciente sintética", LocalDate.of(1995, 1, 1)))
         telecare.bindIdentity(admin, unit, patientRecord.id, patient)
+        val firstSubject = "telecare-first-$unit"
+        val firstPatient = patients.create(admin, unit, WritePatient("Primeira paciente sintética", LocalDate.of(1997, 4, 1)))
+        telecare.bindIdentity(admin, unit, firstPatient.id, firstSubject)
+        val first = telecare.enterQueue(firstSubject, unit)
         val waiting = telecare.enterQueue(patient, unit)
         assertEquals(waiting, telecare.enterQueue(patient, unit))
         assertThrows(ResponseStatusException::class.java) { telecare.claimNext(nurse, unit) }
-        val claim = telecare.claimNext(physician, unit)!!
+        assertThrows(ResponseStatusException::class.java) { telecare.physicianQueue(nurse, unit) }
+        val queued = telecare.physicianQueue(physician, unit)
+        assertEquals(2, queued.waiting)
+        assertEquals(listOf(first.id, waiting.id), queued.patients.map { it.id })
+        val claim = telecare.claimNext(physician, unit, waiting.id)!!
+        assertEquals(listOf(first.id), telecare.physicianQueue(physician, unit).patients.map { it.id })
+        assertThrows(ResponseStatusException::class.java) { telecare.claimNext(physician, unit, first.id) }
         assertEquals(waiting.id, claim.id)
         assertEquals(TeleconsultationStatus.PREPARING, claim.status)
         assertEquals(claim, telecare.claimNext(physician, unit))

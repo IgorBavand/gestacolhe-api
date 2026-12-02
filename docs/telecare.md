@@ -11,25 +11,13 @@ O teleatendimento tem uma fila por unidade. A paciente autenticada entra na fila
 
 ## Aplicar o portal Angular
 
-O patch aplica a interface ao repositório do portal. Ele inclui **Entrar como paciente**, fila da paciente, menu **Teleatendimento** para médicos, controles de câmera e microfone, reconexão e encaminhamento ao registro clínico.
-
-Na raiz do portal:
-
-```bash
-git apply --check /home/igorbavand/Documents/projects/gestacolhe/docs/telecare-portal.patch
-git apply /home/igorbavand/Documents/projects/gestacolhe/docs/telecare-portal.patch
-npm install --save-exact twilio-video@2.32.1
-npm install -D --save-exact @types/events@3.0.3
-npm start
-```
-
-O patch parte do portal analisado neste projeto. Se o código tiver mudado desde então, reconcile os trechos indicados por `git apply --check`. Use HTTPS em um ambiente compartilhado. Para teste no próprio computador, use `localhost`, com câmera e microfone disponíveis no navegador. [SDK JavaScript da Twilio Video](https://www.twilio.com/docs/video/javascript-v2-getting-started)
+No repositório do portal Angular atualizado, execute `npm ci` e `npm start`. O portal oferece login de paciente, fila por unidade, seleção da paciente pelo médico, controle de câmera e microfone e edição do registro clínico ao lado do vídeo. Use HTTPS em ambientes compartilhados. [SDK JavaScript da Twilio Video](https://www.twilio.com/docs/video/javascript-v2-getting-started)
 
 ## Roteiro com dois usuários
 
 1. Em uma janela, entre como paciente e selecione **Entrar na fila**.
-2. Em outro perfil do navegador, entre como médico na mesma unidade. Abra **Teleatendimento** e selecione **Chamar próximo**. Selecione **Abrir sala**.
-3. Aguarde o estado **Sala disponível** nas duas janelas. Selecione **Entrar na videochamada** separadamente nas duas contas e conceda as permissões de mídia.
+2. Em outro perfil do navegador, entre como médico na mesma unidade. Abra **Teleatendimento**, confira o nome e a data de nascimento, selecione a paciente e clique em **Atender por vídeo**.
+3. A paciente recebe um aviso no portal quando o médico assume a consulta. O médico entra primeiro na videochamada. Quando o provedor confirmar a conexão do médico, o botão **Entrar na videochamada** é liberado para a paciente.
 4. Teste microfone, câmera e saída individual do vídeo. A saída individual permite voltar enquanto a sala estiver disponível. O médico pode **Encerrar sala** para ambos e abrir o registro vinculado.
 5. Tente obter o token com uma terceira conta, ou com a enfermagem sem CRM. A API deve negar o acesso. Em outra unidade, a paciente só enxerga vínculos próprios.
 
@@ -45,13 +33,34 @@ Todos os endpoints exigem token OIDC. As rotas abreviadas usam o prefixo `/api/v
 | Descobrir consulta ativa e consultar estado | `GET /patient/active`, `GET /patient/{id}` |
 | Sair enquanto aguarda | `POST /patient/{id}/cancel` |
 | Consultar fila e consulta médica ativa | `GET /physician/queue`, `GET /physician/active` |
-| Assumir o próximo atendimento | `POST /physician/claim-next` |
+| Reservar a consulta selecionada | `POST /physician/{id}/claim` |
+| Assumir o próximo atendimento em clientes anteriores | `POST /physician/claim-next` |
 | Abrir ou retomar preparação da sala | `POST /physician/{id}/start` |
 | Cancelar reserva sem sala liberada | `POST /physician/{id}/cancel` |
 | Obter token exclusivo da sala | `POST /patient/{id}/video-token`, `POST /physician/{id}/video-token` |
 | Encerrar a sala | `POST /physician/{id}/close` |
 
-`active` e `claim-next` retornam HTTP 204 quando não há item aplicável. O token de vídeo só é emitido no estado `READY`, é restrito ao SID da sala e dura cinco minutos. `encounterId` é retornado na visão médica quando a sala fica pronta. O registro clínico segue o fluxo próprio de triagem, SBAR e encerramento.
+### Resposta da fila médica
+
+`GET /physician/queue` retorna HTTP 200 com a contagem e a lista de pacientes elegíveis na unidade, em ordem de entrada na fila.
+
+```json
+{
+  "waiting": 1,
+  "patients": [
+    {
+      "id": "d48a2401-ee6a-4ad8-ad1b-33ac1173e749",
+      "fullName": "Paciente sintética",
+      "birthDate": "1995-05-20",
+      "requestedAt": "2026-12-02T14:20:00-03:00"
+    }
+  ]
+}
+```
+
+Uma fila vazia retorna `{"waiting":0,"patients":[]}`. O campo `patients[].id` identifica a consulta de teleatendimento. Use esse ID em `POST /physician/{id}/claim`, sem corpo. A reserva retorna HTTP 200 com a consulta em `PREPARING` e pode ser repetida pelo mesmo médico enquanto a consulta segue ativa. A API retorna HTTP 409 quando a consulta já saiu da fila ou quando o médico já tem outra consulta ativa. Nesse caso, consulte a fila e `GET /physician/active` novamente. Se a reserva estiver em `PREPARING`, chame `POST /physician/{id}/start` com o mesmo ID para abrir a sala.
+
+`active` e `claim-next` retornam HTTP 204 quando não há item aplicável. Na visão da paciente, `canJoinVideo` indica quando o médico está conectado. O token da paciente exige uma nova verificação dessa presença e retorna HTTP 409 se o médico já saiu ou ainda não entrou. O token de vídeo só é emitido no estado `READY`, é restrito ao SID da sala e dura cinco minutos. `encounterId` é retornado na visão médica quando a sala fica pronta. O registro clínico segue o fluxo próprio de triagem, SBAR e encerramento.
 
 Antes de usar com pacientes reais, valide o fluxo com a instituição e revise o tratamento de dados pela Twilio e as condições de operação clínica. O roteiro acima utiliza dados sintéticos.
 

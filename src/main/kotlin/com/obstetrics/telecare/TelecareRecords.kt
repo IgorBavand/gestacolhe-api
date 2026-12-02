@@ -47,13 +47,16 @@ class TelecareRecords(private val jdbc: JdbcClient, private val staff: StaffDire
         return patientActive(subject, unitId) ?: conflict()
     }
 
-    fun patientActive(subject: String, unitId: UUID): Teleconsultation? {
+    fun patientActive(subject: String, unitId: UUID): Teleconsultation? =
+        patientActiveRecord(subject, unitId)?.patientView()
+
+    fun patientActiveRecord(subject: String, unitId: UUID): TelecareRecord? {
         val patientId = patientIdentity(subject, unitId) ?: forbidden()
         return jdbc.sql("""
             SELECT * FROM teleconsultation WHERE unit_id = :unit AND patient_id = :patient
             AND status IN ('WAITING', 'PREPARING', 'READY', 'CLOSING')
         """).param("unit", unitId).param("patient", patientId).query { rs, _ -> row(rs) }
-            .optional().orElse(null)?.patientView()
+            .optional().orElse(null)
     }
 
     fun patientConsultation(subject: String, unitId: UUID, id: UUID): Teleconsultation =
@@ -71,29 +74,42 @@ class TelecareRecords(private val jdbc: JdbcClient, private val staff: StaffDire
         return patientConsultation(subject, unitId, id)
     }
 
-    fun waitingCount(subject: String, unitId: UUID): Int {
+    fun physicianQueue(subject: String, unitId: UUID): PhysicianQueue {
         physician(subject, unitId)
-        return jdbc.sql("SELECT count(*) FROM teleconsultation WHERE unit_id = :unit AND status = 'WAITING'")
-            .param("unit", unitId).query(Int::class.java).single()
+        val patients = jdbc.sql("""
+            SELECT t.id, patient.full_name, patient.birth_date, t.requested_at
+            FROM teleconsultation t
+            JOIN patient_identity p ON p.unit_id = t.unit_id AND p.patient_id = t.patient_id
+            JOIN patient ON patient.unit_id = t.unit_id AND patient.id = t.patient_id
+            WHERE t.unit_id = :unit AND t.status = 'WAITING' AND p.subject <> :subject
+            ORDER BY t.requested_at, t.id
+        """).param("unit", unitId).param("subject", subject).query { rs, _ ->
+            WaitingPatient(rs.getObject("id", UUID::class.java), rs.getString("full_name"),
+                rs.getObject("birth_date", java.time.LocalDate::class.java),
+                rs.getObject("requested_at", OffsetDateTime::class.java))
+        }.list()
+        return PhysicianQueue(patients.size, patients)
     }
 
     fun physicianActive(subject: String, unitId: UUID): Teleconsultation? =
         physicianActiveRecord(physician(subject, unitId))?.takeIf { it.unitId == unitId }?.view
 
     @Transactional
-    fun claimNext(subject: String, unitId: UUID): Teleconsultation? {
+    fun claimNext(subject: String, unitId: UUID, selected: UUID? = null): Teleconsultation? {
         val physicianId = physician(subject, unitId, lock = true)
         physicianActiveRecord(physicianId)?.let { existing ->
-            if (existing.unitId != unitId) conflict()
+            if (existing.unitId != unitId || (selected != null && existing.id != selected)) conflict()
             return existing.view
         }
-        val next = jdbc.sql("""
+        val selection = if (selected == null) "" else "AND t.id = :selected"
+        val query = jdbc.sql("""
             SELECT t.* FROM teleconsultation t JOIN patient_identity p
                 ON p.unit_id = t.unit_id AND p.patient_id = t.patient_id
-            WHERE t.unit_id = :unit AND t.status = 'WAITING' AND p.subject <> :subject
+            WHERE t.unit_id = :unit AND t.status = 'WAITING' AND p.subject <> :subject $selection
             ORDER BY t.requested_at, t.id LIMIT 1 FOR UPDATE OF t SKIP LOCKED
-        """).param("unit", unitId).param("subject", subject).query { rs, _ -> row(rs) }.optional().orElse(null)
-            ?: return null
+        """).param("unit", unitId).param("subject", subject)
+        if (selected != null) query.param("selected", selected)
+        val next = query.query { rs, _ -> row(rs) }.optional().orElse(null) ?: return null
         jdbc.sql("""
             UPDATE teleconsultation SET physician_id = :actor, status = 'PREPARING'
             WHERE id = :id AND unit_id = :unit

@@ -32,23 +32,33 @@ class TelecareController(private val records: TelecareRecords, private val video
 
     @GetMapping("/units/{unitId}/telecare/patient/active")
     suspend fun patientActive(@AuthenticationPrincipal jwt: Jwt, @PathVariable unitId: UUID) =
-        response(database { records.patientActive(jwt.subject, unitId) })
+        response(database { records.patientActiveRecord(jwt.subject, unitId) }?.let { patientView(it) })
 
     @GetMapping("/units/{unitId}/telecare/patient/{id}")
     suspend fun patientStatus(@AuthenticationPrincipal jwt: Jwt, @PathVariable unitId: UUID, @PathVariable id: UUID) =
-        database { records.patientConsultation(jwt.subject, unitId, id) }
+        patientView(database { records.patientRecord(jwt.subject, unitId, id) })
 
     @PostMapping("/units/{unitId}/telecare/patient/{id}/cancel")
     suspend fun cancel(@AuthenticationPrincipal jwt: Jwt, @PathVariable unitId: UUID, @PathVariable id: UUID) =
         database { records.cancel(jwt.subject, unitId, id) }
 
     @PostMapping("/units/{unitId}/telecare/patient/{id}/video-token")
-    suspend fun patientToken(@AuthenticationPrincipal jwt: Jwt, @PathVariable unitId: UUID, @PathVariable id: UUID) =
-        token(database { records.patientRecord(jwt.subject, unitId, id) }, "patient")
+    suspend fun patientToken(@AuthenticationPrincipal jwt: Jwt, @PathVariable unitId: UUID, @PathVariable id: UUID): VideoAccess {
+        val record = database { records.patientRecord(jwt.subject, unitId, id) }
+        if (!canPatientJoin(record)) conflict()
+        return token(database { records.patientRecord(jwt.subject, unitId, id) }, "patient")
+    }
+
+    private suspend fun patientView(record: TelecareRecord): Teleconsultation =
+        record.patientView().copy(canJoinVideo = canPatientJoin(record))
+
+    private suspend fun canPatientJoin(record: TelecareRecord): Boolean =
+        record.status == TeleconsultationStatus.READY &&
+            video.isParticipantConnected(record.roomSid!!, "physician-${record.id}")
 
     @GetMapping("/units/{unitId}/telecare/physician/queue")
     suspend fun waiting(@AuthenticationPrincipal jwt: Jwt, @PathVariable unitId: UUID) =
-        mapOf("waiting" to database { records.waitingCount(jwt.subject, unitId) })
+        database { records.physicianQueue(jwt.subject, unitId) }
 
     @GetMapping("/units/{unitId}/telecare/physician/active")
     suspend fun physicianActive(@AuthenticationPrincipal jwt: Jwt, @PathVariable unitId: UUID) =
@@ -59,6 +69,10 @@ class TelecareController(private val records: TelecareRecords, private val video
         val consultation = database { records.claimNext(jwt.subject, unitId) }
         return response(consultation)
     }
+
+    @PostMapping("/units/{unitId}/telecare/physician/{id}/claim")
+    suspend fun claimPatient(@AuthenticationPrincipal jwt: Jwt, @PathVariable unitId: UUID, @PathVariable id: UUID): Teleconsultation =
+        database { records.claimNext(jwt.subject, unitId, id) ?: conflict() }
 
     @PostMapping("/units/{unitId}/telecare/physician/{id}/start")
     suspend fun start(@AuthenticationPrincipal jwt: Jwt, @PathVariable unitId: UUID, @PathVariable id: UUID): Teleconsultation {

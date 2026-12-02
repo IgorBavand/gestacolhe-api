@@ -64,6 +64,20 @@ class TwilioVideoTest {
     }
 
     @Test
+    fun `matches only the connected physician in the selected room`() = runBlocking {
+        val builder = WebClient.builder().exchangeFunction { request ->
+            assertEquals("/v1/Rooms/$sid/Participants", request.url().path)
+            assertEquals("Status=connected", request.url().query)
+            Mono.just(ClientResponse.create(HttpStatus.OK).header("Content-Type", "application/json")
+                .body("""{"participants":[{"identity":"physician-away","status":"disconnected"},{"identity":"physician-here","status":"connected"}]}""").build())
+        }
+        val video = TwilioVideo(properties, clock, builder)
+        assertFalse(video.isParticipantConnected(sid, "physician-away"))
+        assertFalse(video.isParticipantConnected(sid, "physician-other"))
+        assertTrue(video.isParticipantConnected(sid, "physician-here"))
+    }
+
+    @Test
     fun `rejects video access when credentials are missing`() {
         val video = TwilioVideo(TwilioVideoProperties(), clock, WebClient.builder())
         val error = assertThrows(ResponseStatusException::class.java) { video.access(sid, "patient-test") }

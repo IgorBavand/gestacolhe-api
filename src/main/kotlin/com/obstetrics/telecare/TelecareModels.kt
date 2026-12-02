@@ -3,6 +3,7 @@ package com.obstetrics.telecare
 import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.Size
 import java.time.Instant
+import java.time.LocalDate
 import java.time.OffsetDateTime
 import java.util.UUID
 
@@ -16,7 +17,11 @@ data class Teleconsultation(
     val status: TeleconsultationStatus,
     val requestedAt: OffsetDateTime,
     val finishedAt: OffsetDateTime?,
-    val encounterId: UUID? = null
+    val encounterId: UUID? = null,
+    val canJoinVideo: Boolean = false
 )
 
 data class VideoAccess(val token: String, val roomSid: String, val expiresAt: Instant)
+
+data class WaitingPatient(val id: UUID, val fullName: String, val birthDate: LocalDate, val requestedAt: OffsetDateTime)
+data class PhysicianQueue(val waiting: Int, val patients: List<WaitingPatient>)

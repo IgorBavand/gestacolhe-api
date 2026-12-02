@@ -97,6 +97,16 @@ class TwilioVideo(private val properties: TwilioVideoProperties, private val clo
         }
     }
 
+    suspend fun isParticipantConnected(sid: String, identity: String): Boolean = call("check room participants") {
+        val response = client.get()
+            .uri { it.path("/Rooms/{sid}/Participants").queryParam("Status", "connected").build(sid) }
+            .headers { it.setBasicAuth(properties.apiKeySid, properties.apiKeySecret) }
+            .retrieve().awaitBody<JsonNode>()
+        response.path("participants").any { participant ->
+            participant.path("identity").asText() == identity && participant.path("status").asText() == "connected"
+        }
+    }
+
     fun access(sid: String, identity: String): VideoAccess {
         requireConfiguration()
         val issued = clock.instant()

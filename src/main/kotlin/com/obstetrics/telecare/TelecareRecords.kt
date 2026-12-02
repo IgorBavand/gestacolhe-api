@@ -109,8 +109,23 @@ class TelecareRecords(private val jdbc: JdbcClient, private val staff: StaffDire
         return PhysicianQueue(patients.size, patients)
     }
 
-    fun physicianActive(subject: String, unitId: UUID): Teleconsultation? =
-        physicianActiveRecord(physician(subject, unitId))?.takeIf { it.unitId == unitId }?.view
+    fun physicianActiveRecord(subject: String, unitId: UUID): TelecareRecord? =
+        physicianActiveRecord(physician(subject, unitId))?.takeIf { it.unitId == unitId }
+
+    @Transactional
+    fun recordCompletedRoom(record: TelecareRecord): TelecareRecord {
+        val closed = jdbc.sql("""
+            UPDATE teleconsultation SET status = 'CLOSED', finished_at = now()
+            WHERE unit_id = :unit AND id = :id AND room_sid = :sid AND status IN ('READY', 'CLOSING')
+            RETURNING *
+        """).param("unit", record.unitId).param("id", record.id).param("sid", record.roomSid)
+            .query { rs, _ -> row(rs) }.optional().orElse(null)
+        if (closed != null) {
+            staff.audit(closed.unitId, closed.physicianId!!, "TELECONSULTATION_ROOM_COMPLETED", closed.id)
+            return closed
+        }
+        return find(record.unitId, record.id)
+    }
 
     @Transactional
     fun claimNext(subject: String, unitId: UUID, selected: UUID? = null): Teleconsultation? {

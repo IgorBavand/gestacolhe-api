@@ -35,8 +35,10 @@ class TelecareController(private val records: TelecareRecords, private val video
         }
 
     @PostMapping("/units/{unitId}/telecare/patient/queue")
-    suspend fun enter(@AuthenticationPrincipal jwt: Jwt, @PathVariable unitId: UUID): Teleconsultation =
-        database { records.enterQueue(jwt.subject, unitId) }
+    suspend fun enter(@AuthenticationPrincipal jwt: Jwt, @PathVariable unitId: UUID): Teleconsultation {
+        database { records.patientActiveRecord(jwt.subject, unitId) }?.let { reconcileCompletedRoom(it) }
+        return database { records.enterQueue(jwt.subject, unitId) }
+    }
 
     @GetMapping("/units/{unitId}/telecare/patient/active")
     suspend fun patientActive(@AuthenticationPrincipal jwt: Jwt, @PathVariable unitId: UUID) =
@@ -57,8 +59,16 @@ class TelecareController(private val records: TelecareRecords, private val video
         return token(database { records.patientRecord(jwt.subject, unitId, id) }, "patient")
     }
 
-    private suspend fun patientView(record: TelecareRecord): Teleconsultation =
-        record.patientView().copy(canJoinVideo = canPatientJoin(record))
+    private suspend fun patientView(record: TelecareRecord): Teleconsultation {
+        val current = reconcileCompletedRoom(record)
+        return current.patientView().copy(canJoinVideo = canPatientJoin(current))
+    }
+
+    private suspend fun reconcileCompletedRoom(record: TelecareRecord): TelecareRecord {
+        val sid = record.roomSid ?: return record
+        if (record.status != TeleconsultationStatus.READY && record.status != TeleconsultationStatus.CLOSING) return record
+        return if (video.isRoomCompleted(sid)) database { records.recordCompletedRoom(record) } else record
+    }
 
     private suspend fun canPatientJoin(record: TelecareRecord): Boolean =
         record.status == TeleconsultationStatus.READY &&
@@ -70,7 +80,8 @@ class TelecareController(private val records: TelecareRecords, private val video
 
     @GetMapping("/units/{unitId}/telecare/physician/active")
     suspend fun physicianActive(@AuthenticationPrincipal jwt: Jwt, @PathVariable unitId: UUID) =
-        response(database { records.physicianActive(jwt.subject, unitId) })
+        response(database { records.physicianActiveRecord(jwt.subject, unitId) }
+            ?.let { reconcileCompletedRoom(it).view })
 
     @PostMapping("/units/{unitId}/telecare/physician/claim-next")
     suspend fun claim(@AuthenticationPrincipal jwt: Jwt, @PathVariable unitId: UUID): ResponseEntity<Teleconsultation> {

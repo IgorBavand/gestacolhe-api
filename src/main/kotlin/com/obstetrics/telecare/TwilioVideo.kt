@@ -78,6 +78,12 @@ class TwilioVideo(private val properties: TwilioVideoProperties, private val clo
         null
     }
 
+    suspend fun isRoomCompleted(sid: String): Boolean = call("check room status") {
+        client.get().uri("/Rooms/{sid}", sid)
+            .headers { it.setBasicAuth(properties.apiKeySid, properties.apiKeySecret) }
+            .retrieve().awaitBody<JsonNode>().path("status").asText() == "completed"
+    }
+
     suspend fun complete(sid: String) {
         call("close room") {
             val room = try {

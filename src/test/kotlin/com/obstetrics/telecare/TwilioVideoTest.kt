@@ -78,6 +78,20 @@ class TwilioVideoTest {
     }
 
     @Test
+    fun `recognizes completed rooms without treating a live room as closed`() = runBlocking {
+        var status = "in-progress"
+        val builder = WebClient.builder().exchangeFunction { request ->
+            assertEquals("/v1/Rooms/$sid", request.url().path)
+            Mono.just(ClientResponse.create(HttpStatus.OK).header("Content-Type", "application/json")
+                .body("""{"status":"$status"}""").build())
+        }
+        val video = TwilioVideo(properties, clock, builder)
+        assertFalse(video.isRoomCompleted(sid))
+        status = "completed"
+        assertTrue(video.isRoomCompleted(sid))
+    }
+
+    @Test
     fun `rejects video access when credentials are missing`() {
         val video = TwilioVideo(TwilioVideoProperties(), clock, WebClient.builder())
         val error = assertThrows(ResponseStatusException::class.java) { video.access(sid, "patient-test") }

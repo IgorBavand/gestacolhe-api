@@ -119,6 +119,21 @@ class PostgresRecordsTest @Autowired constructor(
         assertEquals(TeleconsultationStatus.CLOSING, telecare.beginClose(physician, unit, claim.id).status)
         assertEquals(TeleconsultationStatus.CLOSED, telecare.finishClose(physician, unit, claim.id).status)
         assertNull(telecare.patientActive(patient, unit))
+        val reopened = telecare.enterQueue(patient, unit)
+        telecare.claimNext(physician, unit, reopened.id)
+        val secondReady = telecare.markReady(physician, unit, reopened.id, "RM" + "b".repeat(32))
+        val stale = telecare.patientActiveRecord(patient, unit)!!
+        val reconciled = telecare.recordCompletedRoom(stale)
+        assertEquals(TeleconsultationStatus.CLOSED, reconciled.status)
+        assertEquals(reconciled, telecare.recordCompletedRoom(stale))
+        assertEquals(secondReady.encounterId, reconciled.view.encounterId)
+        assertEquals(EncounterStatus.IN_TRIAGE, encounters.get(physician, unit, secondReady.encounterId!!, 20, 0).encounter.status)
+        assertNull(telecare.patientActive(patient, unit))
+        assertNull(telecare.physicianActiveRecord(physician, unit))
+        assertEquals(listOf(first.id), telecare.physicianQueue(physician, unit).patients.map { it.id })
+        val newRequest = telecare.enterQueue(patient, unit)
+        assertNotEquals(reopened.id, newRequest.id)
+        assertEquals(listOf(first.id, newRequest.id), telecare.physicianQueue(physician, unit).patients.map { it.id })
     }
 
     @Test

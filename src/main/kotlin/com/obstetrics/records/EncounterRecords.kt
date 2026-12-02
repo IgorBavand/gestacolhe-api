@@ -65,6 +65,21 @@ class EncounterRecords(
     }
 
     @Transactional
+    fun assessmentHistory(subject: String, unitId: UUID, id: UUID, limit: Int, offset: Int): List<SavedTriage> {
+        val actor = staff.requireRole(subject, unitId, UnitRole.CLINICIAN)
+        val current = encounter(unitId, id)
+        val records = jdbc.sql("""
+            SELECT t.* FROM encounter e
+            JOIN triage_record t ON t.unit_id = e.unit_id AND t.encounter_id = e.id
+            WHERE e.unit_id = :unit AND e.patient_id = :patient AND e.id <> :encounter
+            ORDER BY t.created_at DESC, t.id LIMIT :limit OFFSET :offset
+        """).param("unit", unitId).param("patient", current.patientId).param("encounter", id)
+            .param("limit", limit).param("offset", offset).query { rs, _ -> triageRow(rs) }.list()
+        staff.audit(unitId, actor.id, "ASSESSMENT_HISTORY_VIEWED", id)
+        return records
+    }
+
+    @Transactional
     fun claim(subject: String, unitId: UUID, id: UUID): Encounter {
         val actor = staff.requireRole(subject, unitId, UnitRole.CLINICIAN)
         val current = encounter(unitId, id, lock = true)

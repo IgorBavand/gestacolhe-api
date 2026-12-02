@@ -92,6 +92,14 @@ class RecordsController(
         @RequestParam(defaultValue = "20") limit: Int, @RequestParam(defaultValue = "0") offset: Int) =
         onDatabase { validatePagination(limit, offset); encounters.get(jwt.subject, unitId, encounterId, limit, offset) }
 
+    @GetMapping("/units/{unitId}/encounters/{encounterId}/assessment-history")
+    suspend fun assessmentHistory(@AuthenticationPrincipal jwt: Jwt, @PathVariable unitId: UUID,
+        @PathVariable encounterId: UUID, @RequestParam(defaultValue = "20") limit: Int,
+        @RequestParam(defaultValue = "0") offset: Int) = onDatabase {
+        validatePagination(limit, offset)
+        encounters.assessmentHistory(jwt.subject, unitId, encounterId, limit, offset)
+    }
+
     @PostMapping("/units/{unitId}/encounters/{encounterId}/claim")
     suspend fun claim(@AuthenticationPrincipal jwt: Jwt, @PathVariable unitId: UUID, @PathVariable encounterId: UUID) =
         onDatabase { encounters.claim(jwt.subject, unitId, encounterId) }

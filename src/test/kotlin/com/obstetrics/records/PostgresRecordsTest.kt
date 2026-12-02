@@ -68,6 +68,17 @@ class PostgresRecordsTest @Autowired constructor(
             encounters.approveDraft(clinician, unit, encounter.id, saved.id, 0).approvedBy
         )
         assertEquals(EncounterStatus.CLOSED, encounters.close(clinician, unit, encounter.id).status)
+        val nextEncounter = encounters.open(admin, unit, patient.id)
+        assertTrue(encounters.get(clinician, unit, nextEncounter.id, 20, 0).triages.isEmpty())
+        assertEquals(listOf(saved), encounters.assessmentHistory(clinician, unit, nextEncounter.id, 20, 0))
+        assertTrue(encounters.assessmentHistory(clinician, unit, nextEncounter.id, 20, 1).isEmpty())
+        assertTrue(encounters.assessmentHistory(clinician, unit, encounter.id, 20, 0).isEmpty())
+        val anotherPatient = patients.create(admin, unit, WritePatient("Outra paciente", LocalDate.of(1996, 2, 2)))
+        val unrelated = encounters.open(admin, unit, anotherPatient.id)
+        assertTrue(encounters.assessmentHistory(clinician, unit, unrelated.id, 20, 0).isEmpty())
+        assertEquals(403, assertThrows(ResponseStatusException::class.java) {
+            encounters.assessmentHistory(clinician, otherUnit, nextEncounter.id, 20, 0)
+        }.statusCode.value())
     }
 
     @Test

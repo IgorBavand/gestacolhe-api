@@ -3,6 +3,8 @@ package com.obstetrics.records
 import com.obstetrics.api.dto.TriageRequest
 import com.obstetrics.domain.enums.RiskClassification
 import com.obstetrics.domain.protocol.ItemHistory
+import com.obstetrics.telecare.TelecareRecords
+import com.obstetrics.telecare.TeleconsultationStatus
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
@@ -20,7 +22,8 @@ import java.util.UUID
 class PostgresRecordsTest @Autowired constructor(
     private val staff: StaffDirectory,
     private val patients: PatientRecords,
-    private val encounters: EncounterRecords
+    private val encounters: EncounterRecords,
+    private val telecare: TelecareRecords
 ) {
     @Test
     fun `registers staff and runs an isolated patient encounter with replay and SBAR approval`() = runBlocking {
@@ -65,6 +68,36 @@ class PostgresRecordsTest @Autowired constructor(
             encounters.approveDraft(clinician, unit, encounter.id, saved.id, 0).approvedBy
         )
         assertEquals(EncounterStatus.CLOSED, encounters.close(clinician, unit, encounter.id).status)
+    }
+
+    @Test
+    fun `restricts reservations to assigned physicians and links a room to the clinical encounter`() {
+        val unit = UUID.randomUUID()
+        val admin = "telecare-admin-$unit"
+        val physician = "telecare-physician-$unit"
+        val nurse = "telecare-nurse-$unit"
+        val patient = "telecare-patient-$unit"
+        staff.bootstrap(BootstrapProperties(admin, unit, "Unidade de vídeo sintética"))
+        val doctor = staff.create(admin, unit, CreateProfessional(physician, "Médico sintético", "CRM", unit.toString(), "CE"))
+        val clinician = staff.create(admin, unit, CreateProfessional(nurse, "Enfermagem sintética", "COREN", unit.toString(), "CE"))
+        staff.updateMembership(admin, unit, doctor.id, UpdateMembership(UnitRole.CLINICIAN, true))
+        staff.updateMembership(admin, unit, clinician.id, UpdateMembership(UnitRole.CLINICIAN, true))
+        val patientRecord = patients.create(admin, unit, WritePatient("Paciente sintética", LocalDate.of(1995, 1, 1)))
+        telecare.bindIdentity(admin, unit, patientRecord.id, patient)
+        val waiting = telecare.enterQueue(patient, unit)
+        assertEquals(waiting, telecare.enterQueue(patient, unit))
+        assertThrows(ResponseStatusException::class.java) { telecare.claimNext(nurse, unit) }
+        val claim = telecare.claimNext(physician, unit)!!
+        assertEquals(waiting.id, claim.id)
+        assertEquals(TeleconsultationStatus.PREPARING, claim.status)
+        assertEquals(claim, telecare.claimNext(physician, unit))
+        val ready = telecare.markReady(physician, unit, claim.id, "RM" + "a".repeat(32))
+        assertNotNull(ready.encounterId)
+        assertNull(telecare.patientConsultation(patient, unit, claim.id).encounterId)
+        assertEquals(EncounterStatus.IN_TRIAGE, encounters.get(physician, unit, ready.encounterId!!, 20, 0).encounter.status)
+        assertEquals(TeleconsultationStatus.CLOSING, telecare.beginClose(physician, unit, claim.id).status)
+        assertEquals(TeleconsultationStatus.CLOSED, telecare.finishClose(physician, unit, claim.id).status)
+        assertNull(telecare.patientActive(patient, unit))
     }
 
     companion object {

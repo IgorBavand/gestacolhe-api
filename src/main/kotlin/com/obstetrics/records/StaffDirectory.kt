@@ -21,10 +21,14 @@ class StaffDirectory(private val jdbc: JdbcClient) {
     fun session(subject: String): SessionResponse {
         val actor = identity(subject)
         val units = jdbc.sql("""
-            SELECT u.id, u.name, m.role FROM care_unit u JOIN unit_membership m ON m.unit_id = u.id
+            SELECT u.id, u.name, m.role,
+                   (m.role = 'CLINICIAN' AND p.council = 'CRM' AND p.registration IS NOT NULL) AS telecare
+            FROM care_unit u JOIN unit_membership m ON m.unit_id = u.id
+            JOIN professional p ON p.id = m.professional_id
             WHERE m.professional_id = :actor AND m.active ORDER BY u.name, u.id
         """).param("actor", actor.id).query { rs, _ ->
-            UnitAccess(rs.getObject("id", UUID::class.java), rs.getString("name"), UnitRole.valueOf(rs.getString("role")))
+            UnitAccess(rs.getObject("id", UUID::class.java), rs.getString("name"),
+                UnitRole.valueOf(rs.getString("role")), rs.getBoolean("telecare"))
         }.list()
         return SessionResponse(actor, units)
     }

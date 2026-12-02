@@ -52,8 +52,13 @@ class GlobalExceptionHandler(mapper: ObjectMapper) {
         errorResponse(HttpStatus.BAD_REQUEST, "DADOS_INCONSISTENTES", "Revise datas, sintomas e medidas clínicas.", exchange)
 
     @ExceptionHandler(ResponseStatusException::class)
-    fun status(ex: ResponseStatusException, exchange: ServerWebExchange) =
-        response(ex.statusCode.value(), "REQUISICAO_REJEITADA", "Revise a requisição HTTP.", exchange)
+    fun status(ex: ResponseStatusException, exchange: ServerWebExchange): ResponseEntity<ApiError> {
+        if (ex.statusCode == HttpStatus.SERVICE_UNAVAILABLE) {
+            return response(ex.statusCode.value(), "SERVICO_INDISPONIVEL",
+                "O serviço está indisponível no momento. Tente novamente.", exchange)
+        }
+        return response(ex.statusCode.value(), "REQUISICAO_REJEITADA", "Revise a requisição HTTP.", exchange)
+    }
 
     @ExceptionHandler(Exception::class)
     fun unexpectedError(exchange: ServerWebExchange) =

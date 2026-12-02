@@ -58,3 +58,9 @@ logging:
   level:
     ai.koog: 'OFF'
     io.ktor: 'OFF'
+
+twilio:
+  video:
+    account-sid: ${TWILIO_ACCOUNT_SID:}
+    api-key-sid: ${TWILIO_API_KEY_SID:}
+    api-key-secret: ${TWILIO_API_KEY_SECRET:}

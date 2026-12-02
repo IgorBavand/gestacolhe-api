@@ -17,7 +17,7 @@ import java.util.UUID
 enum class UnitRole { ADMIN, CLINICIAN }
 enum class EncounterStatus { WAITING, IN_TRIAGE, TRIAGED, CLOSED }
 
-data class UnitAccess(val id: UUID, val name: String, val role: UnitRole)
+data class UnitAccess(val id: UUID, val name: String, val role: UnitRole, val canProvideTelecare: Boolean = false)
 data class StaffIdentity(val id: UUID, val displayName: String)
 data class SessionResponse(val professional: StaffIdentity, val units: List<UnitAccess>)
 data class Professional(

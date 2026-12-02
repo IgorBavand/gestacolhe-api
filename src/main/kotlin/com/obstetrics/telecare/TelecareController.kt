@@ -1,0 +1,97 @@
+package com.obstetrics.telecare
+
+import com.obstetrics.records.conflict
+import jakarta.validation.Valid
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.springframework.http.HttpStatus
+import org.springframework.http.ResponseEntity
+import org.springframework.security.core.annotation.AuthenticationPrincipal
+import org.springframework.security.oauth2.jwt.Jwt
+import org.springframework.web.bind.annotation.*
+import java.util.UUID
+
+@RestController
+@RequestMapping("/api/v1")
+class TelecareController(private val records: TelecareRecords, private val video: TwilioVideo) {
+    @PutMapping("/units/{unitId}/patients/{patientId}/telecare-identity")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    suspend fun bind(
+        @AuthenticationPrincipal jwt: Jwt, @PathVariable unitId: UUID,
+        @PathVariable patientId: UUID, @Valid @RequestBody request: BindPatientIdentity
+    ) {
+        database { records.bindIdentity(jwt.subject, unitId, patientId, request.subject) }
+    }
+
+    @GetMapping("/telecare/patient/units")
+    suspend fun units(@AuthenticationPrincipal jwt: Jwt) = database { records.patientUnits(jwt.subject) }
+
+    @PostMapping("/units/{unitId}/telecare/patient/queue")
+    suspend fun enter(@AuthenticationPrincipal jwt: Jwt, @PathVariable unitId: UUID): Teleconsultation =
+        database { records.enterQueue(jwt.subject, unitId) }
+
+    @GetMapping("/units/{unitId}/telecare/patient/active")
+    suspend fun patientActive(@AuthenticationPrincipal jwt: Jwt, @PathVariable unitId: UUID) =
+        response(database { records.patientActive(jwt.subject, unitId) })
+
+    @GetMapping("/units/{unitId}/telecare/patient/{id}")
+    suspend fun patientStatus(@AuthenticationPrincipal jwt: Jwt, @PathVariable unitId: UUID, @PathVariable id: UUID) =
+        database { records.patientConsultation(jwt.subject, unitId, id) }
+
+    @PostMapping("/units/{unitId}/telecare/patient/{id}/cancel")
+    suspend fun cancel(@AuthenticationPrincipal jwt: Jwt, @PathVariable unitId: UUID, @PathVariable id: UUID) =
+        database { records.cancel(jwt.subject, unitId, id) }
+
+    @PostMapping("/units/{unitId}/telecare/patient/{id}/video-token")
+    suspend fun patientToken(@AuthenticationPrincipal jwt: Jwt, @PathVariable unitId: UUID, @PathVariable id: UUID) =
+        token(database { records.patientRecord(jwt.subject, unitId, id) }, "patient")
+
+    @GetMapping("/units/{unitId}/telecare/physician/queue")
+    suspend fun waiting(@AuthenticationPrincipal jwt: Jwt, @PathVariable unitId: UUID) =
+        mapOf("waiting" to database { records.waitingCount(jwt.subject, unitId) })
+
+    @GetMapping("/units/{unitId}/telecare/physician/active")
+    suspend fun physicianActive(@AuthenticationPrincipal jwt: Jwt, @PathVariable unitId: UUID) =
+        response(database { records.physicianActive(jwt.subject, unitId) })
+
+    @PostMapping("/units/{unitId}/telecare/physician/claim-next")
+    suspend fun claim(@AuthenticationPrincipal jwt: Jwt, @PathVariable unitId: UUID): ResponseEntity<Teleconsultation> {
+        val consultation = database { records.claimNext(jwt.subject, unitId) }
+        return response(consultation)
+    }
+
+    @PostMapping("/units/{unitId}/telecare/physician/{id}/start")
+    suspend fun start(@AuthenticationPrincipal jwt: Jwt, @PathVariable unitId: UUID, @PathVariable id: UUID): Teleconsultation {
+        val record = database { records.assignedRecord(jwt.subject, unitId, id) }
+        if (record.status == TeleconsultationStatus.READY) return record.view
+        if (record.status != TeleconsultationStatus.PREPARING) conflict()
+        val sid = video.createOrRecover("gestacolhe-$id")
+        return database { records.markReady(jwt.subject, unitId, id, sid) }
+    }
+
+    @PostMapping("/units/{unitId}/telecare/physician/{id}/cancel")
+    suspend fun abandon(@AuthenticationPrincipal jwt: Jwt, @PathVariable unitId: UUID, @PathVariable id: UUID) =
+        database { records.abandon(jwt.subject, unitId, id) }
+
+    @PostMapping("/units/{unitId}/telecare/physician/{id}/video-token")
+    suspend fun physicianToken(@AuthenticationPrincipal jwt: Jwt, @PathVariable unitId: UUID, @PathVariable id: UUID) =
+        token(database { records.assignedRecord(jwt.subject, unitId, id) }, "physician")
+
+    @PostMapping("/units/{unitId}/telecare/physician/{id}/close")
+    suspend fun close(@AuthenticationPrincipal jwt: Jwt, @PathVariable unitId: UUID, @PathVariable id: UUID): Teleconsultation {
+        val record = database { records.beginClose(jwt.subject, unitId, id) }
+        if (record.status == TeleconsultationStatus.CLOSED) return record.view
+        video.complete(record.roomSid!!)
+        return database { records.finishClose(jwt.subject, unitId, id) }
+    }
+
+    private fun token(record: TelecareRecord, role: String): VideoAccess {
+        if (record.status != TeleconsultationStatus.READY) conflict()
+        return video.access(record.roomSid!!, "$role-${record.id}")
+    }
+
+    private fun response(value: Teleconsultation?): ResponseEntity<Teleconsultation> =
+        if (value == null) ResponseEntity.noContent().build() else ResponseEntity.ok(value)
+
+    private suspend fun <T> database(operation: () -> T): T = withContext(Dispatchers.IO) { operation() }
+}

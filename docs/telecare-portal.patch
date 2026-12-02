@@ -1,0 +1,487 @@
+diff --git a/src/app/app.component.html b/src/app/app.component.html
+index 0b64eea..4927ef0 100644
+--- a/src/app/app.component.html
++++ b/src/app/app.component.html
+@@ -6,6 +6,8 @@
+     <nav aria-label="Navegação principal">
+       <a routerLink="/fila" routerLinkActive="active" ariaCurrentWhenActive="page"><app-icon name="queue"/>Fila</a>
+       <a routerLink="/pacientes" routerLinkActive="active" ariaCurrentWhenActive="page"><app-icon name="users"/>Pacientes</a>
++      <a *ngIf="portal.unit?.canProvideTelecare && !portal.demoActive" routerLink="/teleatendimento/medico" routerLinkActive="active"
++        ariaCurrentWhenActive="page"><app-icon name="activity"/>Teleatendimento</a>
+       <a *ngIf="portal.admin" routerLink="/equipe" routerLinkActive="active" ariaCurrentWhenActive="page"><app-icon name="team"/>Equipe</a>
+     </nav>
+     <div class="account">
+diff --git a/src/app/app.routes.ts b/src/app/app.routes.ts
+index 1557b1b..e4a1ea6 100644
+--- a/src/app/app.routes.ts
++++ b/src/app/app.routes.ts
+@@ -1,5 +1,5 @@
+ import { inject } from '@angular/core';
+-import { ActivatedRouteSnapshot, BaseRouteReuseStrategy, CanActivateFn, CanDeactivateFn, Router, Routes } from '@angular/router';
++import { ActivatedRouteSnapshot, BaseRouteReuseStrategy, CanActivateFn, CanDeactivateFn, Router, RouterStateSnapshot, Routes } from '@angular/router';
+ import { Injectable } from '@angular/core';
+ import { Portal } from './core/session';
+ import { uuidPattern } from './core/models';
+@@ -49,5 +49,13 @@ export const routes: Routes = [
+   { path: 'pacientes', canActivate: [guard(() => true)], canDeactivate: [protectEdits], loadComponent: () => import('./features/patients/patients').then(m => m.PatientsComponent) },
+   { path: encounterPath, canActivate: [encounterGuard], canDeactivate: [protectEdits], loadComponent: () => import('./features/encounters/encounter').then(m => m.EncounterComponent) },
+   { path: 'equipe', canActivate: [guard(p => p.admin)], loadComponent: () => import('./features/staff/staff').then(m => m.StaffComponent) },
++  { path: 'teleatendimento/medico', canActivate: [guard(p => !!p.unit?.canProvideTelecare && !p.demoActive)],
++    data: { role: 'physician' }, loadComponent: () => import('./features/telecare/telecare').then(m => m.TelecareComponent) },
++  { path: 'teleatendimento/paciente', canActivate: [(_route: ActivatedRouteSnapshot, state: RouterStateSnapshot) => {
++    const portal = inject(Portal);
++    if (portal.patientUnits) return true;
++    portal.rememberDestination(state.url);
++    return inject(Router).parseUrl('/');
++  }], data: { role: 'patient' }, loadComponent: () => import('./features/telecare/telecare').then(m => m.TelecareComponent) },
+   { path: '**', redirectTo: '' }
+ ];
+diff --git a/src/app/core/destination.ts b/src/app/core/destination.ts
+index d4d3c1f..0c9d3d1 100644
+--- a/src/app/core/destination.ts
++++ b/src/app/core/destination.ts
+@@ -8,5 +8,5 @@ export function encounterDestination(url: string) {
+ }
+ 
+ export function internalDestination(url: unknown): string | undefined {
+-  return typeof url === 'string' && (['/fila', '/pacientes', '/equipe'].includes(url) || encounterDestination(url)) ? url : undefined;
++  return typeof url === 'string' && (['/fila', '/pacientes', '/equipe', '/teleatendimento/paciente', '/teleatendimento/medico'].includes(url) || encounterDestination(url)) ? url : undefined;
+ }
+diff --git a/src/app/core/models.ts b/src/app/core/models.ts
+index 0a987cc..486c996 100644
+--- a/src/app/core/models.ts
++++ b/src/app/core/models.ts
+@@ -3,7 +3,7 @@ export type Status = 'WAITING' | 'IN_TRIAGE' | 'TRIAGED' | 'CLOSED';
+ export const statuses: Record<Status, string> = {
+   WAITING: 'Em espera', IN_TRIAGE: 'Em triagem', TRIAGED: 'Triado', CLOSED: 'Encerrado'
+ };
+-export interface Unit { id: string; name: string; role: Role }
++export interface Unit { id: string; name: string; role: Role; canProvideTelecare?: boolean }
+ export interface Session { professional: { id: string; displayName: string }; units: Unit[] }
+ export interface Patient { id: string; fullName: string; birthDate: string }
+ export interface Encounter { id: string; patientId: string; status: Status; assignedTo: string | null; openedAt: string; closedAt: string | null; version: number }
+diff --git a/src/app/core/session.ts b/src/app/core/session.ts
+index 6622ddc..ab3bcb4 100644
+--- a/src/app/core/session.ts
++++ b/src/app/core/session.ts
+@@ -16,6 +16,7 @@ const base64url = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes)).rep
+ export class Portal {
+   config: Config | null = null;
+   session: Session | null = null;
++  patientUnits: { id: string; name: string }[] | null = null;
+   unit: Unit | null = null;
+   queueFilter = { status: 'WAITING' as Status, offset: 0 };
+   private destination?: string;
+@@ -60,17 +61,28 @@ export class Portal {
+       this.token = response.access_token;
+       this.idToken = response.id_token || '';
+       this.destination = internalDestination(transaction.destination);
+-      await this.loadSession();
++      if (this.destination === '/teleatendimento/paciente') {
++        const units = await firstValueFrom(this.request<{ id: string; name: string }[]>('GET', '/telecare/patient/units'));
++        if (!units.length) throw new Error('Sua conta ainda precisa ser vinculada à unidade de atendimento.');
++        this.patientUnits = units;
++        this.destination = undefined;
++        await this.router.navigateByUrl('/teleatendimento/paciente');
++      } else {
++        await this.loadSession();
++      }
+     } catch (error) {
+       this.token = '';
+       this.idToken = '';
++      this.patientUnits = null;
+       this.error = error instanceof HttpErrorResponse && error.status === 403
+         ? 'Solicite à administração da unidade a ativação do seu vínculo institucional.'
+         : message(error);
+     } finally { this.busy = false; }
+   }
+ 
+-  async login() {
++  async login(patient = false) {
++    if (patient) this.rememberDestination('/teleatendimento/paciente');
++    else if (this.destination === '/teleatendimento/paciente') this.destination = undefined;
+     const oidc = this.config?.oidc;
+     if (!oidc) { this.error = 'O acesso institucional ainda precisa ser configurado.'; return; }
+     try {
+@@ -137,6 +149,7 @@ export class Portal {
+     else this.destination = undefined;
+     this.clearContext();
+     this.session = null;
++    this.patientUnits = null;
+     this.demo = null;
+     this.token = '';
+     this.idToken = '';
+diff --git a/src/app/features/telecare/telecare.html b/src/app/features/telecare/telecare.html
+new file mode 100644
+index 0000000..410015f
+--- /dev/null
++++ b/src/app/features/telecare/telecare.html
+@@ -0,0 +1,71 @@
++<header class="page-heading">
++  <div>
++    <h1>{{physician ? 'Teleatendimento' : 'Seu atendimento por vídeo'}}</h1>
++    <p>{{physician ? 'Assuma a próxima pessoa na fila da sua unidade.' : 'Entre na fila e aguarde a liberação da sala pelo médico.'}}</p>
++  </div>
++  <button type="button" *ngIf="!physician" (click)="portal.logout()"><app-icon name="logout"/>Sair</button>
++</header>
++
++<section class="panel stack" aria-labelledby="telecare-status">
++  <h2 id="telecare-status">Situação do atendimento</h2>
++  <label *ngIf="!physician && units.length > 1">
++    Unidade
++    <select #unit [value]="unitId" [disabled]="busy || !!room" (change)="selectUnit(unit.value)">
++      <option value="">Selecione uma unidade</option>
++      <option *ngFor="let item of units" [value]="item.id">{{item.name}}</option>
++    </select>
++  </label>
++  <p *ngIf="error" class="error" role="alert">{{error}}</p>
++  <p *ngIf="physician" role="status">{{waiting}} em espera</p>
++  <div class="inline" *ngIf="unitId && (!consultation || consultation.status === 'CLOSED' || consultation.status === 'CANCELLED')">
++    <button type="button" class="primary" [disabled]="busy || (physician && !waiting)"
++      (click)="action(physician ? 'claim-next' : 'queue')">{{physician ? 'Chamar próximo' : 'Entrar na fila'}}</button>
++  </div>
++  <ng-container [ngSwitch]="consultation?.status">
++    <ng-container *ngSwitchCase="'WAITING'">
++      <p role="status"><app-icon name="clock"/> Você está na fila. Aguarde nesta tela.</p>
++      <button type="button" [disabled]="busy" (click)="action('cancel')">Sair da fila</button>
++    </ng-container>
++    <ng-container *ngSwitchCase="'PREPARING'">
++      <p role="status">{{physician ? 'Atendimento reservado. Abra a sala quando estiver pronto.' : 'O médico está preparando a sala.'}}</p>
++      <div *ngIf="physician" class="inline">
++        <button type="button" class="primary" [disabled]="busy" (click)="action('start')">Abrir sala</button>
++        <button type="button" [disabled]="busy" (click)="action('cancel')">Cancelar atendimento</button>
++      </div>
++    </ng-container>
++    <ng-container *ngSwitchCase="'READY'">
++      <p role="status">{{room ? (peerConnected ? 'Chamada em andamento.' : 'Aguardando a outra pessoa na sala.') : 'Sala disponível. Conecte-se quando estiver pronto.'}}</p>
++      <div class="inline">
++        <button *ngIf="!room" type="button" class="primary" [disabled]="busy" (click)="connect()">Entrar na videochamada</button>
++        <button *ngIf="physician && !room" type="button" [disabled]="busy" (click)="action('close')">Encerrar sala</button>
++      </div>
++    </ng-container>
++    <ng-container *ngSwitchCase="'CLOSING'">
++      <p role="status">Encerramento da sala em andamento.</p>
++      <button *ngIf="physician" type="button" [disabled]="busy" (click)="action('close')">Concluir encerramento</button>
++    </ng-container>
++    <p *ngSwitchCase="'CLOSED'" role="status">A sala foi encerrada.</p>
++    <p *ngSwitchCase="'CANCELLED'" role="status">O atendimento foi cancelado.</p>
++  </ng-container>
++  <p *ngIf="connectionNote" role="status">{{connectionNote}}</p>
++  <a *ngIf="physician && consultation?.encounterId && !room" [routerLink]="['/unidades', unitId, 'atendimentos', consultation?.encounterId]">Abrir registro do atendimento</a>
++</section>
++
++<section class="panel stack" [hidden]="!room" aria-label="Videochamada">
++  <div class="video-layout">
++    <div class="video-frame remote">
++      <div #remoteMedia class="video-media"></div>
++      <span>{{physician ? 'Paciente' : 'Médico'}}</span>
++    </div>
++    <div class="video-frame local">
++      <div #localMedia class="video-media"></div>
++      <span>Você</span>
++    </div>
++  </div>
++  <div class="inline">
++    <button type="button" [attr.aria-pressed]="!microphone" (click)="toggleMicrophone()">Microfone {{microphone ? 'ligado' : 'desligado'}}</button>
++    <button type="button" [attr.aria-pressed]="!camera" (click)="toggleCamera()">Câmera {{camera ? 'ligada' : 'desligada'}}</button>
++    <button type="button" (click)="disconnect()">Sair do vídeo</button>
++    <button *ngIf="physician" type="button" [disabled]="busy" (click)="action('close')">Encerrar sala</button>
++  </div>
++</section>
+diff --git a/src/app/features/telecare/telecare.scss b/src/app/features/telecare/telecare.scss
+new file mode 100644
+index 0000000..eb19a79
+--- /dev/null
++++ b/src/app/features/telecare/telecare.scss
+@@ -0,0 +1,10 @@
++:host { display: block; max-width: 72rem; margin-inline: auto; padding: 1rem; }
++.panel { margin-block: 1rem; }
++.video-layout { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 1fr); gap: 1rem; }
++.video-frame { position: relative; overflow: hidden; background: #182426; border-radius: .75rem; aspect-ratio: 16 / 9; }
++.video-media { position: absolute; inset: 0; }
++.video-frame > span { position: absolute; left: .5rem; bottom: .5rem; padding: .25rem .5rem; background: #172a2a; color: white; border-radius: .25rem; }
++@media (max-width: 600px) {
++  .video-layout { grid-template-columns: minmax(0, 1fr); }
++  .local { max-width: 12rem; }
++}
+diff --git a/src/app/features/telecare/telecare.ts b/src/app/features/telecare/telecare.ts
+new file mode 100644
+index 0000000..f14cbf7
+--- /dev/null
++++ b/src/app/features/telecare/telecare.ts
+@@ -0,0 +1,212 @@
++import { CommonModule } from '@angular/common';
++import { Component, ElementRef, OnDestroy, OnInit, ViewChild } from '@angular/core';
++import { ActivatedRoute, RouterModule } from '@angular/router';
++import { firstValueFrom, interval, Subscription } from 'rxjs';
++import { message, Portal } from '../../core/session';
++import { IconComponent } from '../../shared/icon';
++import type { LocalAudioTrack, LocalTrack, LocalVideoTrack, RemoteParticipant, RemoteTrack, Room } from 'twilio-video';
++
++type Status = 'WAITING' | 'PREPARING' | 'READY' | 'CLOSING' | 'CLOSED' | 'CANCELLED';
++interface Consultation { id: string; status: Status; requestedAt: string; encounterId?: string | null }
++interface VideoAccess { roomSid: string; token: string }
++
++@Component({
++  selector: 'app-telecare',
++  standalone: true,
++  imports: [CommonModule, RouterModule, IconComponent],
++  templateUrl: './telecare.html',
++  styleUrls: ['./telecare.scss']
++})
++export class TelecareComponent implements OnInit, OnDestroy {
++  @ViewChild('localMedia', { static: true }) localMedia!: ElementRef<HTMLElement>;
++  @ViewChild('remoteMedia', { static: true }) remoteMedia!: ElementRef<HTMLElement>;
++  readonly physician = this.route.snapshot.data['role'] === 'physician';
++  readonly units = this.physician ? [] : this.portal.patientUnits || [];
++  consultation: Consultation | null = null;
++  unitId = this.physician ? (this.portal.unit?.id || '') : this.units.length === 1 ? this.units[0].id : '';
++  waiting = 0;
++  busy = false;
++  camera = true;
++  microphone = true;
++  peerConnected = false;
++  room?: Room;
++  error = '';
++  connectionNote = '';
++  private tracks: LocalTrack[] = [];
++  private timer?: Subscription;
++  private destroyed = false;
++  private refreshing = false;
++  private revision = 0;
++
++  constructor(public portal: Portal, private route: ActivatedRoute) {}
++  private get base() { return '/units/' + encodeURIComponent(this.unitId) + '/telecare/' + (this.physician ? 'physician' : 'patient'); }
++
++  ngOnInit() {
++    void this.refresh();
++    this.timer = interval(5000).subscribe(() => void this.refresh());
++  }
++
++  ngOnDestroy() {
++    this.destroyed = true;
++    this.timer?.unsubscribe();
++    this.disconnect();
++  }
++
++  selectUnit(id: string) {
++    if (this.busy || this.room || id === this.unitId) return;
++    this.unitId = id;
++    this.revision++;
++    this.consultation = null;
++    this.error = '';
++    void this.refresh();
++  }
++
++  async refresh() {
++    if (!this.unitId || this.busy || this.refreshing || this.destroyed) return;
++    const revision = this.revision;
++    const base = this.base;
++    const id = this.consultation?.id;
++    const terminal = this.consultation?.status === 'CLOSED' || this.consultation?.status === 'CANCELLED';
++    this.refreshing = true;
++    try {
++      const path = !this.physician && id && !terminal ? '/' + id : '/active';
++      const result = await firstValueFrom(this.portal.request<Consultation | null>('GET', base + path));
++      if (!this.isCurrent(revision)) return;
++      if (result) this.consultation = result;
++      else if (!terminal) this.consultation = null;
++      if (this.room && result?.status !== 'READY') this.disconnect();
++      if (this.physician) {
++        const queue = await firstValueFrom(this.portal.request<{ waiting: number }>('GET', base + '/queue'));
++        if (this.isCurrent(revision)) this.waiting = queue.waiting;
++      }
++    } catch (error) {
++      if (this.isCurrent(revision)) this.error = message(error);
++    } finally {
++      this.refreshing = false;
++    }
++  }
++
++  async action(action: 'queue' | 'claim-next' | 'start' | 'cancel' | 'close') {
++    if (this.busy || !this.unitId) return;
++    const id = this.consultation?.id;
++    const direct = action === 'queue' || action === 'claim-next';
++    if (!direct && !id) return;
++    this.revision++;
++    this.busy = true;
++    this.error = '';
++    try {
++      const result = await firstValueFrom(this.portal.request<Consultation | null>('POST',
++        this.base + (direct ? '/' + action : '/' + id + '/' + action)));
++      if (this.destroyed) return;
++      this.consultation = result;
++      if (action === 'close' || action === 'cancel') this.disconnect();
++    } catch (error) {
++      if (!this.destroyed) this.error = message(error);
++    } finally {
++      this.busy = false;
++      void this.refresh();
++    }
++  }
++
++  async connect() {
++    if (this.busy || this.room || this.consultation?.status !== 'READY') return;
++    this.revision++;
++    this.busy = true;
++    this.error = '';
++    this.connectionNote = 'Aguardando acesso à câmera e ao microfone…';
++    try {
++      const video = await import('twilio-video');
++      const tracks = await video.createLocalTracks({ audio: true, video: { width: 640 } });
++      if (this.destroyed) {
++        tracks.forEach(track => { if (track.kind !== 'data') track.stop(); });
++        return;
++      }
++      this.tracks = tracks;
++      this.camera = true;
++      this.microphone = true;
++      const access = await firstValueFrom(this.portal.request<VideoAccess>('POST',
++        this.base + '/' + this.consultation.id + '/video-token'));
++      if (this.destroyed) return;
++      const room = await video.connect(access.token, { name: access.roomSid, tracks });
++      if (this.destroyed) {
++        room.disconnect();
++        return;
++      }
++      this.room = room;
++      for (const track of tracks) {
++        if (track.kind === 'video') {
++          const element = track.attach();
++          element.muted = true;
++          element.setAttribute('playsinline', '');
++          this.localMedia.nativeElement.appendChild(element);
++        }
++      }
++      room.participants.forEach(participant => this.attachParticipant(participant));
++      room.on('participantConnected', participant => this.attachParticipant(participant));
++      room.on('participantDisconnected', participant => {
++        this.peerConnected = false;
++        participant.tracks.forEach(publication => {
++          if (publication.track) this.detachRemote(publication.track);
++        });
++      });
++      room.on('reconnecting', () => this.connectionNote = 'Reconectando à sala…');
++      room.on('reconnected', () => this.connectionNote = '');
++      room.on('disconnected', () => {
++        if (this.room !== room) return;
++        this.room = undefined;
++        this.disconnect();
++        if (!this.destroyed) this.error = 'A conexão de vídeo foi interrompida. Confira se a sala continua disponível.';
++        void this.refresh();
++      });
++      this.connectionNote = '';
++    } catch {
++      this.disconnect();
++      if (!this.destroyed) this.error = 'Não foi possível entrar na sala. Confira a permissão para câmera e microfone e tente novamente.';
++    } finally {
++      this.busy = false;
++    }
++  }
++
++  private attachParticipant(participant: RemoteParticipant) {
++    this.peerConnected = true;
++    const attach = (track: RemoteTrack) => {
++      if (track.kind === 'data') return;
++      const element = track.attach();
++      element.setAttribute('playsinline', '');
++      this.remoteMedia.nativeElement.appendChild(element);
++    };
++    participant.tracks.forEach(publication => { if (publication.track) attach(publication.track); });
++    participant.on('trackSubscribed', attach);
++    participant.on('trackUnsubscribed', track => this.detachRemote(track));
++  }
++
++  private detachRemote(track: RemoteTrack) {
++    if (track.kind !== 'data') track.detach().forEach(element => element.remove());
++  }
++
++  toggleCamera() {
++    const track = this.tracks.find((item): item is LocalVideoTrack => item.kind === 'video');
++    if (track) { this.camera = !this.camera; track.enable(this.camera); }
++  }
++
++  toggleMicrophone() {
++    const track = this.tracks.find((item): item is LocalAudioTrack => item.kind === 'audio');
++    if (track) { this.microphone = !this.microphone; track.enable(this.microphone); }
++  }
++
++  disconnect() {
++    const room = this.room;
++    this.room = undefined;
++    room?.disconnect();
++    for (const track of this.tracks) {
++      if (track.kind !== 'data') { track.stop(); track.detach().forEach(element => element.remove()); }
++    }
++    this.tracks = [];
++    this.localMedia?.nativeElement.replaceChildren();
++    this.remoteMedia?.nativeElement.replaceChildren();
++    this.peerConnected = false;
++    this.connectionNote = '';
++  }
++
++  private isCurrent(revision: number) { return !this.destroyed && revision === this.revision; }
++}
+diff --git a/src/app/layout/access.ts b/src/app/layout/access.ts
+index 12fc429..c2a3dac 100644
+--- a/src/app/layout/access.ts
++++ b/src/app/layout/access.ts
+@@ -1,5 +1,6 @@
+ import { CommonModule } from '@angular/common';
+ import { Component } from '@angular/core';
++import { Router } from '@angular/router';
+ import { Portal } from '../core/session';
+ import { IconComponent } from '../shared/icon';
+ 
+@@ -16,16 +17,22 @@ import { IconComponent } from '../shared/icon';
+       <div class="access-panel">
+         <p *ngIf="portal.busy || portal.changingUnit" role="status">Carregando acesso…</p>
+         <p *ngIf="portal.error" class="error" role="alert">{{portal.error}}</p>
+-        <ng-container *ngIf="!portal.busy && !portal.session">
++        <ng-container *ngIf="!portal.busy && !portal.session && !portal.patientUnits">
+           <h2>{{portal.expired ? 'Sua sessão expirou' : 'Acesse o portal'}}</h2>
+           <p>Use sua conta institucional para acessar a fila e os atendimentos da sua unidade.</p>
+-          <button class="primary" (click)="portal.login()"><app-icon name="lock"/>{{portal.expired ? 'Entrar novamente' : 'Entrar com conta institucional'}}</button>
++          <button class="primary" (click)="portal.login()"><app-icon name="lock"/>{{portal.expired ? 'Entrar novamente como profissional' : 'Entrar com conta institucional'}}</button>
++          <button type="button" (click)="portal.login(true)"><app-icon name="users"/>Entrar como paciente</button>
+           <div class="demo-access" *ngIf="portal.config?.demo">
+             <h3>Demonstração</h3>
+             <p>Explore o fluxo com dados sintéticos.</p>
+             <div class="inline"><button (click)="portal.startDemo('CLINICIAN')">Equipe assistencial</button><button (click)="portal.startDemo('ADMIN')">Administração</button></div>
+           </div>
+         </ng-container>
++        <ng-container *ngIf="!portal.busy && portal.patientUnits">
++          <h2>Seu acesso de paciente está ativo</h2>
++          <a class="button" href="/teleatendimento/paciente" (click)="openPatient($event)">Abrir teleatendimento</a>
++          <button type="button" (click)="portal.logout()">Sair</button>
++        </ng-container>
+         <ng-container *ngIf="!portal.busy && !portal.changingUnit && portal.session">
+           <h2>{{portal.session.units.length ? 'Selecionar unidade' : 'Acesso à unidade'}}</h2>
+           <p *ngIf="!portal.session.units.length">Solicite à administração da unidade a ativação do seu vínculo institucional.</p>
+@@ -40,4 +47,10 @@ import { IconComponent } from '../shared/icon';
+     </section>
+   `
+ })
+-export class AccessComponent { constructor(public portal: Portal) {} }
++export class AccessComponent {
++  constructor(public portal: Portal, private router: Router) {}
++  openPatient(event: MouseEvent) {
++    event.preventDefault();
++    void this.router.navigateByUrl('/teleatendimento/paciente');
++  }
++}
+diff --git a/src/styles.scss b/src/styles.scss
+index 28fceac..df8c9a2 100644
+--- a/src/styles.scss
++++ b/src/styles.scss
+@@ -227,3 +227,10 @@ dialog::backdrop { background: #071110a6; }
+ dialog p { margin: .65rem 0 1rem; }
+ summary { min-height: 44px; align-content: center; cursor: pointer; font-weight: 650; }
+ .preserve-text { overflow-wrap: anywhere; }
++
++app-telecare .video-media video {
++  display: block;
++  width: 100%;
++  height: 100%;
++  object-fit: contain;
++}

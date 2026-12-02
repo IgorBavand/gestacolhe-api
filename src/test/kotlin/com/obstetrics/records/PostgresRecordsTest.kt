@@ -3,17 +3,23 @@ package com.obstetrics.records
 import com.obstetrics.api.dto.TriageRequest
 import com.obstetrics.domain.enums.RiskClassification
 import com.obstetrics.domain.protocol.ItemHistory
+import com.obstetrics.telecare.TelecareController
 import com.obstetrics.telecare.TelecareRecords
 import com.obstetrics.telecare.TeleconsultationStatus
+import com.obstetrics.telecare.TwilioVideo
+import com.obstetrics.telecare.TwilioVideoProperties
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.security.oauth2.jwt.Jwt
 import org.springframework.test.context.DynamicPropertyRegistry
 import org.springframework.test.context.DynamicPropertySource
+import org.springframework.web.reactive.function.client.WebClient
 import org.springframework.web.server.ResponseStatusException
+import java.time.Clock
 import java.time.LocalDate
 import java.util.UUID
 
@@ -23,7 +29,8 @@ class PostgresRecordsTest @Autowired constructor(
     private val staff: StaffDirectory,
     private val patients: PatientRecords,
     private val encounters: EncounterRecords,
-    private val telecare: TelecareRecords
+    private val telecare: TelecareRecords,
+    private val telecareController: TelecareController
 ) {
     @Test
     fun `registers staff and runs an isolated patient encounter with replay and SBAR approval`() = runBlocking {
@@ -116,8 +123,34 @@ class PostgresRecordsTest @Autowired constructor(
         assertNotNull(ready.encounterId)
         assertNull(telecare.patientConsultation(patient, unit, claim.id).encounterId)
         assertEquals(EncounterStatus.IN_TRIAGE, encounters.get(physician, unit, ready.encounterId!!, 20, 0).encounter.status)
+        val prescriptionRequest = PrescribeMedicine("Medicamento sintético", "Apresentação de teste", "Dose de teste",
+            "Via de teste", "Frequência de teste", "Duração de teste", "Quantidade de teste")
+        val prescriptionKey = UUID.randomUUID()
+        val prescription = encounters.prescribe(physician, unit, ready.encounterId, prescriptionKey, prescriptionRequest)
+        assertEquals("Unidade de vídeo sintética", prescription.clinicName)
+        assertEquals("Médico sintético", prescription.physicianName)
+        assertEquals("CE", prescription.registrationRegion)
+        assertEquals(patientRecord.fullName, prescription.patientName)
+        assertEquals(prescription, encounters.prescribe(physician, unit, ready.encounterId, prescriptionKey, prescriptionRequest))
+        assertEquals(listOf(prescription), encounters.prescriptions(physician, unit, ready.encounterId))
+        assertEquals(409, assertThrows(ResponseStatusException::class.java) {
+            encounters.prescribe(physician, unit, ready.encounterId, prescriptionKey, prescriptionRequest.copy(medicine = "Outro"))
+        }.statusCode.value())
+        val nurseEncounter = encounters.open(admin, unit, patientRecord.id)
+        encounters.claim(nurse, unit, nurseEncounter.id)
+        assertEquals(403, assertThrows(ResponseStatusException::class.java) {
+            encounters.prescribe(nurse, unit, nurseEncounter.id, UUID.randomUUID(), prescriptionRequest)
+        }.statusCode.value())
+        val patientJwt = Jwt.withTokenValue("synthetic").header("alg", "RS256").subject(patient).build()
+        val otherJwt = Jwt.withTokenValue("synthetic").header("alg", "RS256").subject(firstSubject).build()
+        assertEquals(listOf(prescription), runBlocking { telecareController.patientPrescriptions(patientJwt, unit, ready.id) })
+        assertEquals(404, assertThrows(ResponseStatusException::class.java) {
+            runBlocking { telecareController.patientPrescriptions(otherJwt, unit, ready.id) }
+        }.statusCode.value())
         assertEquals(TeleconsultationStatus.CLOSING, telecare.beginClose(physician, unit, claim.id).status)
         assertEquals(TeleconsultationStatus.CLOSED, telecare.finishClose(physician, unit, claim.id).status)
+        assertTrue(telecare.patientHistory(patient, 10, 0).consultations.single().hasPrescriptions)
+        assertEquals(listOf(prescription), runBlocking { telecareController.patientPrescriptions(patientJwt, unit, ready.id) })
         assertNull(telecare.patientActive(patient, unit))
         val reopened = telecare.enterQueue(patient, unit)
         telecare.claimNext(physician, unit, reopened.id)
@@ -134,6 +167,33 @@ class PostgresRecordsTest @Autowired constructor(
         val newRequest = telecare.enterQueue(patient, unit)
         assertNotEquals(reopened.id, newRequest.id)
         assertEquals(listOf(first.id, newRequest.id), telecare.physicianQueue(physician, unit).patients.map { it.id })
+
+        val preparing = telecare.claimNext(physician, unit, newRequest.id)!!
+        assertEquals(TeleconsultationStatus.PREPARING, preparing.status)
+        assertEquals(TeleconsultationStatus.CANCELLED, telecare.cancel(patient, unit, preparing.id).status)
+        assertNull(telecare.physicianActiveRecord(physician, unit))
+        val abandoned = telecare.enterQueue(patient, unit)
+        telecare.claimNext(physician, unit, abandoned.id)
+        val abandonedRoom = telecare.markReady(physician, unit, abandoned.id, "RM" + "c".repeat(32))
+        val unavailableVideo = TwilioVideo(TwilioVideoProperties(), Clock.systemUTC(), WebClient.builder())
+        val unavailableController = TelecareController(telecare, unavailableVideo, encounters)
+        val patientView = runBlocking { unavailableController.patientStatus(patientJwt, unit, abandoned.id) }
+        assertEquals(TeleconsultationStatus.READY, patientView.status)
+        assertTrue(patientView.videoStatusUnavailable)
+        assertFalse(patientView.canJoinVideo)
+        assertEquals(404, assertThrows(ResponseStatusException::class.java) {
+            runBlocking { unavailableController.cancel(otherJwt, unit, abandoned.id) }
+        }.statusCode.value())
+        assertEquals(TeleconsultationStatus.CLOSED,
+            runBlocking { unavailableController.cancel(patientJwt, unit, abandoned.id) }.status)
+        assertNull(telecare.patientActive(patient, unit))
+        assertNull(telecare.physicianActiveRecord(physician, unit))
+        assertEquals(EncounterStatus.IN_TRIAGE,
+            encounters.get(physician, unit, abandonedRoom.encounterId!!, 20, 0).encounter.status)
+        val replacement = telecare.enterQueue(patient, unit)
+        assertEquals(TeleconsultationStatus.CLOSED,
+            runBlocking { unavailableController.cancel(patientJwt, unit, abandoned.id) }.status)
+        assertEquals(listOf(first.id, replacement.id), telecare.physicianQueue(physician, unit).patients.map { it.id })
     }
 
     @Test

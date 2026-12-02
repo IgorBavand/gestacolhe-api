@@ -100,6 +100,16 @@ class RecordsController(
         encounters.assessmentHistory(jwt.subject, unitId, encounterId, limit, offset)
     }
 
+    @GetMapping("/units/{unitId}/encounters/{encounterId}/prescriptions")
+    suspend fun prescriptions(@AuthenticationPrincipal jwt: Jwt, @PathVariable unitId: UUID, @PathVariable encounterId: UUID) =
+        onDatabase { encounters.prescriptions(jwt.subject, unitId, encounterId) }
+
+    @PostMapping("/units/{unitId}/encounters/{encounterId}/prescriptions")
+    @ResponseStatus(HttpStatus.CREATED)
+    suspend fun prescribe(@AuthenticationPrincipal jwt: Jwt, @PathVariable unitId: UUID, @PathVariable encounterId: UUID,
+        @RequestHeader("Idempotency-Key") operation: UUID, @Valid @RequestBody request: PrescribeMedicine) =
+        onDatabase { encounters.prescribe(jwt.subject, unitId, encounterId, operation, request) }
+
     @PostMapping("/units/{unitId}/encounters/{encounterId}/claim")
     suspend fun claim(@AuthenticationPrincipal jwt: Jwt, @PathVariable unitId: UUID, @PathVariable encounterId: UUID) =
         onDatabase { encounters.claim(jwt.subject, unitId, encounterId) }

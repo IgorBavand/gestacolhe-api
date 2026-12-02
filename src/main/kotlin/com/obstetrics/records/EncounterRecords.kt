@@ -80,6 +80,65 @@ class EncounterRecords(
     }
 
     @Transactional
+    fun prescribe(subject: String, unitId: UUID, id: UUID, operation: UUID, request: PrescribeMedicine): Prescription {
+        val actor = staff.requireRole(subject, unitId, UnitRole.CLINICIAN)
+        val current = encounter(unitId, id, lock = true)
+        if (current.assignedTo != actor.id) forbidden()
+        val existing = prescriptionQuery(unitId, id, "AND id = :operation")
+            .param("operation", operation).query { rs, _ -> prescriptionRow(rs) }.optional().orElse(null)
+        if (existing != null) {
+            if (existing.medication != request) conflict()
+            return existing
+        }
+        requireAssignment(current, actor.id)
+        val issued = jdbc.sql("""
+            INSERT INTO prescription (unit_id, encounter_id, id, physician_id, clinic_name,
+                patient_name, physician_name, registration, registration_region, medication)
+            SELECT e.unit_id, e.id, :operation, d.id, u.name, p.full_name,
+                d.display_name, d.registration, d.registration_region, CAST(:medication AS jsonb)
+            FROM encounter e
+            JOIN care_unit u ON u.id = e.unit_id
+            JOIN patient p ON p.unit_id = e.unit_id AND p.id = e.patient_id
+            JOIN professional d ON d.id = e.assigned_to
+            WHERE e.unit_id = :unit AND e.id = :id AND d.id = :actor AND d.active AND d.council = 'CRM'
+                AND d.registration IS NOT NULL AND d.registration_region IS NOT NULL
+                AND EXISTS (SELECT 1 FROM teleconsultation t
+                            WHERE t.unit_id = e.unit_id AND t.encounter_id = e.id)
+            RETURNING *
+        """).param("unit", unitId).param("id", id).param("operation", operation).param("actor", actor.id)
+            .param("medication", mapper.writeValueAsString(request))
+            .query { rs, _ -> prescriptionRow(rs) }.optional().orElse(null) ?: forbidden()
+        staff.audit(unitId, actor.id, "PRESCRIPTION_ISSUED", operation)
+        return issued
+    }
+
+    @Transactional
+    fun prescriptions(subject: String, unitId: UUID, id: UUID): List<Prescription> {
+        val actor = staff.requireRole(subject, unitId, UnitRole.CLINICIAN)
+        encounter(unitId, id)
+        staff.audit(unitId, actor.id, "PRESCRIPTIONS_VIEWED", id)
+        return prescriptionsForEncounter(unitId, id)
+    }
+
+    internal fun hasPrescriptions(unitId: UUID, id: UUID): Boolean =
+        jdbc.sql("SELECT EXISTS (SELECT 1 FROM prescription WHERE unit_id = :unit AND encounter_id = :encounter)")
+            .param("unit", unitId).param("encounter", id).query(Boolean::class.java).single()
+
+    internal fun prescriptionsForEncounter(unitId: UUID, id: UUID): List<Prescription> =
+        prescriptionQuery(unitId, id, "ORDER BY issued_at DESC, id").query { rs, _ -> prescriptionRow(rs) }.list()
+
+    private fun prescriptionQuery(unitId: UUID, id: UUID, clause: String) =
+        jdbc.sql("SELECT * FROM prescription WHERE unit_id = :unit AND encounter_id = :encounter $clause")
+            .param("unit", unitId).param("encounter", id)
+
+    private fun prescriptionRow(rs: ResultSet) = Prescription(
+        rs.getObject("id", UUID::class.java), rs.getObject("issued_at", OffsetDateTime::class.java),
+        rs.getString("clinic_name"), rs.getString("patient_name"), rs.getString("physician_name"),
+        rs.getString("registration"), rs.getString("registration_region"),
+        mapper.readValue(rs.getString("medication"), PrescribeMedicine::class.java)
+    )
+
+    @Transactional
     fun claim(subject: String, unitId: UUID, id: UUID): Encounter {
         val actor = staff.requireRole(subject, unitId, UnitRole.CLINICIAN)
         val current = encounter(unitId, id, lock = true)

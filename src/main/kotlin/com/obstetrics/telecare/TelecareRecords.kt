@@ -49,7 +49,9 @@ class TelecareRecords(private val jdbc: JdbcClient, private val staff: StaffDire
 
     fun patientHistory(subject: String, limit: Int, offset: Int): PatientConsultationHistory {
         val consultations = jdbc.sql("""
-            SELECT t.id, u.name AS unit_name, t.status, t.requested_at
+            SELECT t.id, t.unit_id, u.name AS unit_name, t.status, t.requested_at,
+                   EXISTS (SELECT 1 FROM prescription rx
+                           WHERE rx.unit_id = t.unit_id AND rx.encounter_id = t.encounter_id) AS has_prescriptions
             FROM patient_identity p
             JOIN teleconsultation t ON t.unit_id = p.unit_id AND t.patient_id = p.patient_id
             JOIN care_unit u ON u.id = t.unit_id
@@ -58,9 +60,9 @@ class TelecareRecords(private val jdbc: JdbcClient, private val staff: StaffDire
             LIMIT :limit OFFSET :offset
         """).param("subject", subject).param("limit", limit + 1).param("offset", offset)
             .query { rs, _ ->
-                PatientConsultationSummary(rs.getObject("id", UUID::class.java), rs.getString("unit_name"),
-                    TeleconsultationStatus.valueOf(rs.getString("status")),
-                    rs.getObject("requested_at", OffsetDateTime::class.java))
+                PatientConsultationSummary(rs.getObject("id", UUID::class.java), rs.getObject("unit_id", UUID::class.java),
+                    rs.getString("unit_name"), TeleconsultationStatus.valueOf(rs.getString("status")),
+                    rs.getObject("requested_at", OffsetDateTime::class.java), rs.getBoolean("has_prescriptions"))
             }.list()
         return PatientConsultationHistory(consultations.take(limit), consultations.size > limit)
     }
@@ -81,15 +83,15 @@ class TelecareRecords(private val jdbc: JdbcClient, private val staff: StaffDire
         patientRecord(subject, unitId, id).patientView()
 
     @Transactional
-    fun cancel(subject: String, unitId: UUID, id: UUID): Teleconsultation {
-        val record = patientRecord(subject, unitId, id)
-        if (record.status == TeleconsultationStatus.CANCELLED) return record.patientView()
-        val updated = jdbc.sql("""
-            UPDATE teleconsultation SET status = 'CANCELLED', finished_at = now()
-            WHERE id = :id AND unit_id = :unit AND status = 'WAITING'
-        """).param("id", id).param("unit", unitId).update()
-        if (updated != 1) conflict()
-        return patientConsultation(subject, unitId, id)
+    fun cancel(subject: String, unitId: UUID, id: UUID): TelecareRecord {
+        val record = patientRecord(subject, unitId, id, lock = true)
+        if (record.status == TeleconsultationStatus.CANCELLED || record.status == TeleconsultationStatus.CLOSED) return record
+        val status = if (record.view.encounterId == null) TeleconsultationStatus.CANCELLED else TeleconsultationStatus.CLOSED
+        return jdbc.sql("""
+            UPDATE teleconsultation SET status = :status, finished_at = now()
+            WHERE id = :id AND unit_id = :unit RETURNING *
+        """).param("status", status.name).param("id", id).param("unit", unitId)
+            .query { rs, _ -> row(rs) }.single()
     }
 
     fun physicianQueue(subject: String, unitId: UUID): PhysicianQueue {
@@ -207,9 +209,14 @@ class TelecareRecords(private val jdbc: JdbcClient, private val staff: StaffDire
         return updated.view
     }
 
-    fun patientRecord(subject: String, unitId: UUID, id: UUID): TelecareRecord {
+    fun patientRecord(subject: String, unitId: UUID, id: UUID, lock: Boolean = false): TelecareRecord {
         val patientId = patientIdentity(subject, unitId) ?: forbidden()
-        return find(unitId, id).takeIf { it.patientId == patientId } ?: missing()
+        return jdbc.sql("""
+            SELECT * FROM teleconsultation
+            WHERE unit_id = :unit AND id = :id AND patient_id = :patient
+            ${if (lock) "FOR UPDATE" else ""}
+        """).param("unit", unitId).param("id", id).param("patient", patientId)
+            .query { rs, _ -> row(rs) }.optional().orElse(null) ?: missing()
     }
 
     fun assignedRecord(subject: String, unitId: UUID, id: UUID, lock: Boolean = false): TelecareRecord {

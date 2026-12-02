@@ -1,5 +1,6 @@
 package com.obstetrics.telecare
 
+import com.obstetrics.records.EncounterRecords
 import com.obstetrics.records.conflict
 import jakarta.validation.Valid
 import kotlinx.coroutines.Dispatchers
@@ -9,11 +10,14 @@ import org.springframework.http.ResponseEntity
 import org.springframework.security.core.annotation.AuthenticationPrincipal
 import org.springframework.security.oauth2.jwt.Jwt
 import org.springframework.web.bind.annotation.*
+import org.springframework.web.server.ResponseStatusException
 import java.util.UUID
 
 @RestController
 @RequestMapping("/api/v1")
-class TelecareController(private val records: TelecareRecords, private val video: TwilioVideo) {
+class TelecareController(
+    private val records: TelecareRecords, private val video: TwilioVideo, private val encounters: EncounterRecords
+) {
     @PutMapping("/units/{unitId}/patients/{patientId}/telecare-identity")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     suspend fun bind(
@@ -34,6 +38,13 @@ class TelecareController(private val records: TelecareRecords, private val video
             records.patientHistory(jwt.subject, limit, offset)
         }
 
+    @GetMapping("/units/{unitId}/telecare/patient/{id}/prescriptions")
+    suspend fun patientPrescriptions(@AuthenticationPrincipal jwt: Jwt, @PathVariable unitId: UUID, @PathVariable id: UUID) =
+        database {
+            val record = records.patientRecord(jwt.subject, unitId, id)
+            record.view.encounterId?.let { encounters.prescriptionsForEncounter(unitId, it) }.orEmpty()
+        }
+
     @PostMapping("/units/{unitId}/telecare/patient/queue")
     suspend fun enter(@AuthenticationPrincipal jwt: Jwt, @PathVariable unitId: UUID): Teleconsultation {
         database { records.patientActiveRecord(jwt.subject, unitId) }?.let { reconcileCompletedRoom(it) }
@@ -49,8 +60,20 @@ class TelecareController(private val records: TelecareRecords, private val video
         patientView(database { records.patientRecord(jwt.subject, unitId, id) })
 
     @PostMapping("/units/{unitId}/telecare/patient/{id}/cancel")
-    suspend fun cancel(@AuthenticationPrincipal jwt: Jwt, @PathVariable unitId: UUID, @PathVariable id: UUID) =
-        database { records.cancel(jwt.subject, unitId, id) }
+    suspend fun cancel(@AuthenticationPrincipal jwt: Jwt, @PathVariable unitId: UUID, @PathVariable id: UUID): Teleconsultation {
+        val record = database { records.cancel(jwt.subject, unitId, id) }
+        record.roomSid?.let { completeRoomIfAvailable(it) }
+        return record.patientView()
+    }
+
+    private suspend fun completeRoomIfAvailable(sid: String) {
+        try {
+            video.complete(sid)
+        } catch (error: ResponseStatusException) {
+            if (error.statusCode != HttpStatus.SERVICE_UNAVAILABLE) throw error
+            // The local consultation is already closed. The provider enforces its room timeout.
+        }
+    }
 
     @PostMapping("/units/{unitId}/telecare/patient/{id}/video-token")
     suspend fun patientToken(@AuthenticationPrincipal jwt: Jwt, @PathVariable unitId: UUID, @PathVariable id: UUID): VideoAccess {
@@ -60,8 +83,16 @@ class TelecareController(private val records: TelecareRecords, private val video
     }
 
     private suspend fun patientView(record: TelecareRecord): Teleconsultation {
-        val current = reconcileCompletedRoom(record)
-        return current.patientView().copy(canJoinVideo = canPatientJoin(current))
+        val hasPrescriptions = record.view.encounterId?.let { id ->
+            database { encounters.hasPrescriptions(record.unitId, id) }
+        } ?: false
+        return try {
+            val current = reconcileCompletedRoom(record)
+            current.patientView().copy(canJoinVideo = canPatientJoin(current), hasPrescriptions = hasPrescriptions)
+        } catch (error: ResponseStatusException) {
+            if (error.statusCode != HttpStatus.SERVICE_UNAVAILABLE) throw error
+            record.patientView().copy(hasPrescriptions = hasPrescriptions, videoStatusUnavailable = true)
+        }
     }
 
     private suspend fun reconcileCompletedRoom(record: TelecareRecord): TelecareRecord {
@@ -99,7 +130,12 @@ class TelecareController(private val records: TelecareRecords, private val video
         if (record.status == TeleconsultationStatus.READY) return record.view
         if (record.status != TeleconsultationStatus.PREPARING) conflict()
         val sid = video.createOrRecover("gestacolhe-$id")
-        return database { records.markReady(jwt.subject, unitId, id, sid) }
+        return try {
+            database { records.markReady(jwt.subject, unitId, id, sid) }
+        } catch (error: ResponseStatusException) {
+            if (error.statusCode == HttpStatus.CONFLICT) completeRoomIfAvailable(sid)
+            throw error
+        }
     }
 
     @PostMapping("/units/{unitId}/telecare/physician/{id}/cancel")

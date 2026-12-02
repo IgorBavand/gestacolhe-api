@@ -18,14 +18,18 @@ data class Teleconsultation(
     val requestedAt: OffsetDateTime,
     val finishedAt: OffsetDateTime?,
     val encounterId: UUID? = null,
-    val canJoinVideo: Boolean = false
+    val canJoinVideo: Boolean = false,
+    val hasPrescriptions: Boolean = false,
+    val videoStatusUnavailable: Boolean = false
 )
 
 data class PatientConsultationSummary(
     val id: UUID,
+    val unitId: UUID,
     val unitName: String,
     val status: TeleconsultationStatus,
-    val requestedAt: OffsetDateTime
+    val requestedAt: OffsetDateTime,
+    val hasPrescriptions: Boolean
 )
 
 data class PatientConsultationHistory(val consultations: List<PatientConsultationSummary>, val hasMore: Boolean)

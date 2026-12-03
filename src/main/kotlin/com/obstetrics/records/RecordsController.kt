@@ -161,7 +161,7 @@ class RecordsController(
 
     @PostMapping("/units/{unitId}/encounters/{encounterId}/triages/{triageId}/sbar/approve")
     suspend fun approveDraft(@AuthenticationPrincipal jwt: Jwt, @PathVariable unitId: UUID,
-        @PathVariable encounterId: UUID, @PathVariable triageId: UUID, @Valid @RequestBody request: DraftVersion) =
+        @PathVariable encounterId: UUID, @PathVariable triageId: UUID, @Valid @RequestBody request: ReviewDraft) =
         onDatabase { encounters.approveDraft(jwt.subject, unitId, encounterId, triageId, request.version) }
 
     @PostMapping("/units/{unitId}/encounters/{encounterId}/triages/{triageId}/sbar/generate")

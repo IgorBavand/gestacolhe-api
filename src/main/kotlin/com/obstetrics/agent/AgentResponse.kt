@@ -24,5 +24,6 @@ data class AgentContext(
     val temperatureCelsius: Double?,
     val dating: GestationalDating,
     val risk: RiskResult,
-    val checklist: List<ChecklistItem>
+    val checklist: List<ChecklistItem>,
+    val forClinicalReport: Boolean = false
 )

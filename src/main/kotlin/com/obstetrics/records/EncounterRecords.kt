@@ -360,7 +360,8 @@ class EncounterRecords(
             "${request.systolicBloodPressure ?: "?"}/${request.diastolicBloodPressure ?: "?"} mmHg"
         val narrative = agent.generate(AgentContext(
             request.chiefComplaint.trim(), request.reportedSymptoms, pressure, request.heartRate,
-            request.temperature, result.dating, result.riskClassification, result.prenatalChecklist
+            request.temperature, result.dating, result.riskClassification, result.prenatalChecklist,
+            forClinicalReport = true
         )) ?: throw ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Geração por IA indisponível.")
         return withContext(Dispatchers.IO) {
             transactions.execute {

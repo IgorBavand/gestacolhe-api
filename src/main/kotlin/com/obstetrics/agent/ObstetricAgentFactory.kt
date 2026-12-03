@@ -13,6 +13,7 @@ import ai.koog.prompt.llm.LLMCapability
 import ai.koog.prompt.params.LLMParams
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.obstetrics.config.LlmConfig
+import com.obstetrics.agent.tools.ClinicalReportTools
 import com.obstetrics.agent.tools.GestationalAgeTools
 import com.obstetrics.agent.tools.ObstetricRiskTools
 import com.obstetrics.agent.tools.PrenatalChecklistTools
@@ -53,10 +54,13 @@ class ObstetricAgentFactory(private val config: LlmConfig, private val mapper: O
             tools(GestationalAgeTools(context.dating, mapper))
             tools(ObstetricRiskTools(context.risk, mapper))
             tools(PrenatalChecklistTools(context.checklist, mapper))
+            if (context.forClinicalReport) tools(ClinicalReportTools(context, mapper))
         }
         val agentConfig = AIAgentConfig(
             prompt = prompt("obstetric-triage", params = LLMParams(maxTokens = config.maxOutputTokens, schema = responseSchema)) {
-                system(OBSTETRIC_SYSTEM_PROMPT)
+                system(if (context.forClinicalReport) OBSTETRIC_SYSTEM_PROMPT +
+                    "\nPara o rascunho do laudo, consulte getClinicalReportFacts e organize os fatos para revisão do profissional."
+                else OBSTETRIC_SYSTEM_PROMPT)
             },
             model = model,
             maxAgentIterations = config.maxIterations

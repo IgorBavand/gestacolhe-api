@@ -6,6 +6,7 @@ import com.obstetrics.api.dto.TriageResponse
 import com.obstetrics.domain.enums.RiskClassification
 import com.obstetrics.domain.protocol.ItemHistory
 import jakarta.validation.Valid
+import jakarta.validation.constraints.AssertTrue
 import jakarta.validation.constraints.NotBlank
 import jakarta.validation.constraints.PastOrPresent
 import jakarta.validation.constraints.PositiveOrZero
@@ -65,5 +66,9 @@ data class DraftContent(
     fun toSbar() = SbarResponse(situation, background, assessment, recommendation)
 }
 data class EditDraft(@field:PositiveOrZero val version: Long, @field:Valid val content: DraftContent)
+data class ReviewDraft(
+    @field:PositiveOrZero val version: Long,
+    @field:AssertTrue val reviewed: Boolean = false
+)
 data class DraftVersion(@field:PositiveOrZero val version: Long)
 data class UpdatePrenatalItem(val status: ItemHistory)

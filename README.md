@@ -1,6 +1,12 @@
 # Gestacolhe
 
-Protótipo de apoio à decisão para profissionais de enfermagem obstétrica. Use dados sintéticos até que as regras sejam formalmente validadas pelos responsáveis clínicos e pelo protocolo institucional. O resultado é uma sugestão para revisão profissional presencial.
+Backend do Gestacolhe, uma plataforma de atendimento virtual inicialmente voltada a gestantes. A API Kotlin com Spring Boot WebFlux atende o portal da paciente e a equipe clínica. O PostgreSQL guarda cadastros, atendimentos, avaliações e prescrições. OIDC autentica os usuários, Twilio Video fornece as salas e pdfme gera os PDFs no servidor.
+
+O portal da paciente reúne fila de urgência, videochamada, histórico de consultas e download de receitas. O profissional atende por vídeo, registra sintomas e informações clínicas e revisa a prescrição antes de finalizar a consulta. O módulo de triagem obstétrica também oferece classificação de risco e apoio à elaboração de registros clínicos. Rascunhos assistidos por IA passam por revisão profissional. Use dados sintéticos até a validação clínica e institucional.
+
+- [Configuração de vídeo e roteiro de teleatendimento](docs/telecare.md)
+- [Guia de integração com o frontend](docs/frontend-guide.md)
+- [Guia de melhorias e próximas funcionalidades](docs/system-improvement-guide.md)
 
 ## Execução local
 
@@ -9,6 +15,7 @@ Use JDK 21, Docker Compose para o PostgreSQL local e um provedor OIDC para auten
 - `DATABASE_PASSWORD` com a senha do PostgreSQL. O Compose cria o banco `gestacolhe` e publica a porta apenas na interface local. Ajuste `DATABASE_URL` ao usar outra instância.
 - `OIDC_ISSUER_URI` com o emissor real do token de acesso e `OIDC_AUDIENCE` com a audiência que o provedor inclui em `aud`. Ao executar o backend no Compose, o endereço do emissor precisa ser acessível de dentro do contêiner.
 - `BOOTSTRAP_ADMIN_SUBJECT` com o valor exato de `sub` da conta administrativa autenticada nesse provedor. Na primeira inicialização, a aplicação cria a unidade e o vínculo administrativo. A mesma unidade não é recriada nem tem seus acessos reativados no restart. Remova o valor de bootstrap do ambiente após a provisão inicial.
+- `TWILIO_ACCOUNT_SID`, `TWILIO_API_KEY_SID` e `TWILIO_API_KEY_SECRET` para usar a videochamada. Vincule as contas OIDC da paciente e do médico conforme o [guia de teleatendimento](docs/telecare.md).
 - `OPENAI_API_KEY` se quiser gerar rascunhos com IA. Sem chave, o registro inicial usa o SBAR determinístico.
 
 ```bash
@@ -20,7 +27,7 @@ set +a
 ./gradlew bootRun
 ```
 
-Para baixar receitas no ambiente local, instale Node.js 20 ou superior e execute
+Para gerar os PDFs de receita no backend local, instale Node.js 20 ou superior e execute
 `npm ci --prefix pdf` a partir da raiz do repositório. A API usa `node` no PATH
 e o diretório `pdf` por padrão. Configure `PRESCRIPTION_PDF_NODE` ou
 `PRESCRIPTION_PDF_DIRECTORY` para usar outros caminhos.
@@ -29,7 +36,9 @@ Para executar o backend e o PostgreSQL em contêineres, use `docker compose up -
 
 O login é feito no provedor OIDC. No frontend, use Authorization Code com PKCE e envie `Authorization: Bearer <access_token>` nas chamadas à API. Perfis e vínculos são consultados no PostgreSQL a partir do `sub` autenticado. Para testar manualmente, exporte `ADMIN_TOKEN` e `CLINICIAN_TOKEN` com os tokens de acesso das duas contas de teste. No Swagger, use **Authorize** com o token.
 
-A suíte normal usa dados sintéticos e substitui os componentes externos nos testes HTTP. Para executar também o cenário de persistência, aponte `TEST_DATABASE_URL`, `TEST_DATABASE_USER` e `TEST_DATABASE_PASSWORD` para um banco PostgreSQL descartável e execute `./gradlew test`. O cenário aplica as migrações e grava registros sintéticos de teste.
+## Testes e referência da API
+
+A suíte normal usa dados sintéticos e substitui os componentes externos nos testes HTTP. Para executar também o cenário de persistência, aponte `TEST_DATABASE_URL`, `TEST_DATABASE_USER` e `TEST_DATABASE_PASSWORD` para um banco PostgreSQL descartável e execute `./gradlew test`. O cenário aplica as migrações e grava registros sintéticos de teste. Instale também as dependências do diretório `pdf` para os testes de geração de receita.
 
 | Recurso | Endereço padrão |
 |---|---|
@@ -74,7 +83,31 @@ curl -sS "$BASE_URL/api/v1/units/$UNIT_ID/encounters/$ENCOUNTER_ID/triages" \
 
 Defina `BASE_URL=http://localhost:8080` e os IDs retornados pelas operações anteriores. A decisão profissional é opcional no registro. Para indicar divergência, envie `decision` com a cor e `decisionReason` com a justificativa. A sugestão determinística permanece no histórico. Para usar o histórico pré-natal persistido, informe `prenatalCycleId` na triagem. O cliente mantém um UUID por gestação. Os IDs dos itens seguem o catálogo. Os estados aceitos são `REALIZADO`, `NAO_REALIZADO` e `DESCONHECIDO`.
 
-O PostgreSQL guarda cadastro, fila, avaliações, versão atual do rascunho e metadados de auditoria de acesso. O nome e a data de nascimento do cadastro ficam fora dos dados enviados à IA. O primeiro fluxo atende a equipe interna. O portal e o login da paciente, o convite automático no provedor OIDC e a integração com prontuário ficam para fases posteriores.
+O PostgreSQL guarda cadastro, fila, avaliações, versão atual do rascunho e metadados de auditoria de acesso. O nome e a data de nascimento do cadastro ficam fora dos dados enviados à IA. O portal usa o vínculo entre a identidade OIDC e o cadastro da paciente para consultar suas unidades, consultas e documentos.
+
+## Teleatendimento e prescrições
+
+1. A paciente seleciona **Entrar na fila** para solicitar atendimento de urgência. O médico assume a consulta e entra na videochamada. O portal avisa a paciente quando ela pode entrar. Se o atendimento ainda estiver em andamento, ambos podem retomar a consulta.
+2. O profissional registra sintomas e informações clínicas. O agente pode auxiliar na elaboração do laudo, que passa por revisão do profissional.
+3. No formulário de prescrição, o profissional busca itens no catálogo paginado e monta um rascunho com um ou mais medicamentos. **Enviar prescrição** emite a receita e libera o documento para download. O Flyway cria e preenche o catálogo inicial nas migrações V6 e V7.
+4. **Encerrar sala** encerra a videochamada e abre a revisão de prescrição. O profissional pode complementar a prescrição nessa etapa. **Finalizar consulta** conclui o atendimento clínico. A API sinaliza essa transição à paciente com `consultationFinalized`.
+5. O histórico da paciente reúne as consultas e os PDFs das prescrições emitidas. O médico pode consultar os detalhes dos atendimentos que realizou na unidade.
+
+As rotas abaixo usam o prefixo `/api/v1`. Para um atendimento clínico, use como base `/units/{unitId}/encounters/{encounterId}`.
+
+| Método e rota | Uso |
+|---|---|
+| `GET /telecare/patient/history` | Histórico paginado da paciente |
+| `GET /units/{unitId}/telecare/physician/history` | Histórico do médico na unidade |
+| `GET /units/{unitId}/telecare/patient/{id}` | Estado da sala e finalização da consulta |
+| `GET /units/{unitId}/telecare/patient/{id}/prescriptions` | Listar receitas emitidas na consulta |
+| `GET /units/{unitId}/telecare/patient/{id}/prescriptions/{prescriptionId}/pdf` | Baixar o PDF pela API |
+| `GET …/prescriptions/medications` | Buscar medicamentos com paginação |
+| `GET` ou `PUT …/prescriptions/draft` | Consultar ou salvar o rascunho |
+| `POST …/prescriptions` | Emitir a receita |
+| `POST …/close` | Finalizar o atendimento clínico após encerrar a sala |
+
+No Swagger, consulte os parâmetros e contratos completos. O PDF inclui a identificação da unidade, os medicamentos prescritos e a identificação do profissional.
 
 ## Requisições sintéticas
 
@@ -170,12 +203,10 @@ A avaliação de triagem dispensa nome, CPF, endereço e prontuário. O cadastro
 
 Antes de operação clínica, a instituição precisa validar protocolos e interface com enfermagem, validar a configuração de autenticação e autorização por papel e unidade, TLS de entrada, gestão de segredos e limites por usuário, auditoria de acesso com proteção e retenção controlada, e avaliação de segurança, privacidade e conformidade. A avaliação deve abranger base legal, compartilhamento com o provedor, transferência internacional, retenção, descarte, resposta a incidentes e revisão dos registros SBAR. Controle o acesso ao Swagger em ambientes expostos.
 
-## Referências técnicas e evolução
+## Referências técnicas
 
 - [Koog 1.3.0](https://github.com/JetBrains/koog/releases/tag/1.3.0)
 - [Agentes Koog](https://docs.koog.ai/agents/)
 - [Ferramentas anotadas](https://docs.koog.ai/tools/annotation-based-tools/)
 - [Resiliência de chamadas ao LLM](https://docs.koog.ai/prompts/handling-failures/)
 - [Compatibilidade Springdoc](https://springdoc.org/v2/)
-
-Evoluções possíveis incluem um adaptador Gemini, datação institucional por faixa de IG, avaliação de cobertura e qualidade do SBAR com casos sintéticos e um fluxo de revisão profissional.

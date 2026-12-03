@@ -20,6 +20,11 @@ set +a
 ./gradlew bootRun
 ```
 
+Para baixar receitas no ambiente local, instale Node.js 20 ou superior e execute
+`npm ci --prefix pdf` a partir da raiz do repositório. A API usa `node` no PATH
+e o diretório `pdf` por padrão. Configure `PRESCRIPTION_PDF_NODE` ou
+`PRESCRIPTION_PDF_DIRECTORY` para usar outros caminhos.
+
 Para executar o backend e o PostgreSQL em contêineres, use `docker compose up --build`. O Flyway cria o esquema na inicialização. O volume do PostgreSQL conserva os registros entre reinicializações. Use `docker compose config --quiet` para validar o Compose sem imprimir variáveis sensíveis.
 
 O login é feito no provedor OIDC. No frontend, use Authorization Code com PKCE e envie `Authorization: Bearer <access_token>` nas chamadas à API. Perfis e vínculos são consultados no PostgreSQL a partir do `sub` autenticado. Para testar manualmente, exporte `ADMIN_TOKEN` e `CLINICIAN_TOKEN` com os tokens de acesso das duas contas de teste. No Swagger, use **Authorize** com o token.

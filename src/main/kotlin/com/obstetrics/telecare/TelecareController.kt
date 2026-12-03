@@ -1,7 +1,9 @@
 package com.obstetrics.telecare
 
 import com.obstetrics.records.EncounterRecords
+import com.obstetrics.records.PrescriptionPdf
 import com.obstetrics.records.conflict
+import com.obstetrics.records.missing
 import jakarta.validation.Valid
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -16,7 +18,8 @@ import java.util.UUID
 @RestController
 @RequestMapping("/api/v1")
 class TelecareController(
-    private val records: TelecareRecords, private val video: TwilioVideo, private val encounters: EncounterRecords
+    private val records: TelecareRecords, private val video: TwilioVideo, private val encounters: EncounterRecords,
+    private val prescriptionPdf: PrescriptionPdf
 ) {
     @PutMapping("/units/{unitId}/patients/{patientId}/telecare-identity")
     @ResponseStatus(HttpStatus.NO_CONTENT)
@@ -44,6 +47,15 @@ class TelecareController(
             val record = records.patientRecord(jwt.subject, unitId, id)
             record.view.encounterId?.let { encounters.prescriptionsForEncounter(unitId, it) }.orEmpty()
         }
+
+    @GetMapping("/units/{unitId}/telecare/patient/{id}/prescriptions/{prescriptionId}/pdf", produces = ["application/pdf"])
+    suspend fun patientPrescriptionPdf(@AuthenticationPrincipal jwt: Jwt, @PathVariable unitId: UUID,
+        @PathVariable id: UUID, @PathVariable prescriptionId: UUID) =
+        prescriptionPdf.download(database {
+            val record = records.patientRecord(jwt.subject, unitId, id)
+            val encounterId = record.view.encounterId ?: missing()
+            encounters.prescriptionForEncounter(unitId, encounterId, prescriptionId)
+        })
 
     @PostMapping("/units/{unitId}/telecare/patient/queue")
     suspend fun enter(@AuthenticationPrincipal jwt: Jwt, @PathVariable unitId: UUID): Teleconsultation {

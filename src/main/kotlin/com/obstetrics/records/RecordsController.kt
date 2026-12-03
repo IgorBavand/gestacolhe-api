@@ -14,7 +14,8 @@ import java.util.UUID
 class RecordsController(
     private val staff: StaffDirectory,
     private val patients: PatientRecords,
-    private val encounters: EncounterRecords
+    private val encounters: EncounterRecords,
+    private val prescriptionPdf: PrescriptionPdf
 ) {
     @GetMapping("/me")
     suspend fun me(@AuthenticationPrincipal jwt: Jwt) = onDatabase { staff.session(jwt.subject) }
@@ -103,6 +104,11 @@ class RecordsController(
     @GetMapping("/units/{unitId}/encounters/{encounterId}/prescriptions")
     suspend fun prescriptions(@AuthenticationPrincipal jwt: Jwt, @PathVariable unitId: UUID, @PathVariable encounterId: UUID) =
         onDatabase { encounters.prescriptions(jwt.subject, unitId, encounterId) }
+
+    @GetMapping("/units/{unitId}/encounters/{encounterId}/prescriptions/{prescriptionId}/pdf", produces = ["application/pdf"])
+    suspend fun prescriptionPdf(@AuthenticationPrincipal jwt: Jwt, @PathVariable unitId: UUID,
+        @PathVariable encounterId: UUID, @PathVariable prescriptionId: UUID) =
+        prescriptionPdf.download(onDatabase { encounters.prescription(jwt.subject, unitId, encounterId, prescriptionId) })
 
     @PostMapping("/units/{unitId}/encounters/{encounterId}/prescriptions")
     @ResponseStatus(HttpStatus.CREATED)

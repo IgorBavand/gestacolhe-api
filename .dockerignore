@@ -7,3 +7,8 @@
 !src/
 !src/main/
 !src/main/**
+
+!pdf/
+!pdf/package.json
+!pdf/package-lock.json
+!pdf/render.mjs

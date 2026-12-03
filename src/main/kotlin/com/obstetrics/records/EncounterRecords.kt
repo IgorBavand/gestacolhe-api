@@ -120,6 +120,18 @@ class EncounterRecords(
         return prescriptionsForEncounter(unitId, id)
     }
 
+    @Transactional
+    fun prescription(subject: String, unitId: UUID, encounterId: UUID, prescriptionId: UUID): Prescription {
+        val actor = staff.requireRole(subject, unitId, UnitRole.CLINICIAN)
+        val prescription = prescriptionForEncounter(unitId, encounterId, prescriptionId)
+        staff.audit(unitId, actor.id, "PRESCRIPTION_VIEWED", prescriptionId)
+        return prescription
+    }
+
+    internal fun prescriptionForEncounter(unitId: UUID, encounterId: UUID, prescriptionId: UUID): Prescription =
+        prescriptionQuery(unitId, encounterId, "AND id = :prescription")
+            .param("prescription", prescriptionId).query { rs, _ -> prescriptionRow(rs) }.optional().orElse(null) ?: missing()
+
     internal fun hasPrescriptions(unitId: UUID, id: UUID): Boolean =
         jdbc.sql("SELECT EXISTS (SELECT 1 FROM prescription WHERE unit_id = :unit AND encounter_id = :encounter)")
             .param("unit", unitId).param("encounter", id).query(Boolean::class.java).single()

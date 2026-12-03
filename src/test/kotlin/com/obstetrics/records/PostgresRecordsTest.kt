@@ -14,6 +14,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.http.MediaType
 import org.springframework.security.oauth2.jwt.Jwt
 import org.springframework.test.context.DynamicPropertyRegistry
 import org.springframework.test.context.DynamicPropertySource
@@ -30,7 +31,9 @@ class PostgresRecordsTest @Autowired constructor(
     private val patients: PatientRecords,
     private val encounters: EncounterRecords,
     private val telecare: TelecareRecords,
-    private val telecareController: TelecareController
+    private val telecareController: TelecareController,
+    private val prescriptionPdf: PrescriptionPdf,
+    private val recordsController: RecordsController
 ) {
     @Test
     fun `registers staff and runs an isolated patient encounter with replay and SBAR approval`() = runBlocking {
@@ -151,6 +154,22 @@ class PostgresRecordsTest @Autowired constructor(
         assertEquals(TeleconsultationStatus.CLOSED, telecare.finishClose(physician, unit, claim.id).status)
         assertTrue(telecare.patientHistory(patient, 10, 0).consultations.single().hasPrescriptions)
         assertEquals(listOf(prescription), runBlocking { telecareController.patientPrescriptions(patientJwt, unit, ready.id) })
+        val patientPdf = runBlocking { telecareController.patientPrescriptionPdf(patientJwt, unit, ready.id, prescription.id) }
+        assertEquals(MediaType.APPLICATION_PDF, patientPdf.headers.contentType)
+        assertEquals("receita-${prescription.id}.pdf", patientPdf.headers.contentDisposition.filename)
+        assertEquals("no-store", patientPdf.headers.cacheControl)
+        val pdfData = patientPdf.body!!.toString(Charsets.ISO_8859_1)
+        assertTrue(pdfData.startsWith("%PDF-"))
+        assertTrue(pdfData.contains("/Subtype /Image"))
+        val doctorJwt = Jwt.withTokenValue("synthetic").header("alg", "RS256").subject(physician).build()
+        val doctorPdf = runBlocking { recordsController.prescriptionPdf(doctorJwt, unit, ready.encounterId, prescription.id) }
+        assertEquals(MediaType.APPLICATION_PDF, doctorPdf.headers.contentType)
+        assertEquals(404, assertThrows(ResponseStatusException::class.java) {
+            runBlocking { telecareController.patientPrescriptionPdf(otherJwt, unit, ready.id, prescription.id) }
+        }.statusCode.value())
+        assertEquals(404, assertThrows(ResponseStatusException::class.java) {
+            runBlocking { telecareController.patientPrescriptionPdf(patientJwt, unit, ready.id, UUID.randomUUID()) }
+        }.statusCode.value())
         assertNull(telecare.patientActive(patient, unit))
         val reopened = telecare.enterQueue(patient, unit)
         telecare.claimNext(physician, unit, reopened.id)
@@ -176,7 +195,7 @@ class PostgresRecordsTest @Autowired constructor(
         telecare.claimNext(physician, unit, abandoned.id)
         val abandonedRoom = telecare.markReady(physician, unit, abandoned.id, "RM" + "c".repeat(32))
         val unavailableVideo = TwilioVideo(TwilioVideoProperties(), Clock.systemUTC(), WebClient.builder())
-        val unavailableController = TelecareController(telecare, unavailableVideo, encounters)
+        val unavailableController = TelecareController(telecare, unavailableVideo, encounters, prescriptionPdf)
         val patientView = runBlocking { unavailableController.patientStatus(patientJwt, unit, abandoned.id) }
         assertEquals(TeleconsultationStatus.READY, patientView.status)
         assertTrue(patientView.videoStatusUnavailable)

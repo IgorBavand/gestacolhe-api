@@ -10,3 +10,5 @@ build/
 
 # Local synthetic fixtures and test credentials
 /.local/
+
+/pdf/node_modules/

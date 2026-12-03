@@ -126,14 +126,29 @@ class PostgresRecordsTest @Autowired constructor(
         assertNotNull(ready.encounterId)
         assertNull(telecare.patientConsultation(patient, unit, claim.id).encounterId)
         assertEquals(EncounterStatus.IN_TRIAGE, encounters.get(physician, unit, ready.encounterId!!, 20, 0).encounter.status)
-        val prescriptionRequest = PrescribeMedicine("Medicamento sintético", "Apresentação de teste", "Dose de teste",
-            "Via de teste", "Frequência de teste", "Duração de teste", "Quantidade de teste")
+        val catalog = encounters.searchMedicines(physician, unit, ready.encounterId, "acido", 1, 0)
+        assertTrue(catalog.hasMore)
+        val nextMedicine = encounters.searchMedicines(physician, unit, ready.encounterId, "ácido", 1, 1).items.single()
+        assertNotEquals(catalog.items.single().id, nextMedicine.id)
+        assertEquals("Ácido fólico",
+            encounters.searchMedicines(physician, unit, ready.encounterId, "ACIDO FOLICO", 10, 0).items.single().name)
+        val prescriptionRequest = PrescribeMedicine(
+            medicine = "Nome enviado pelo cliente", strength = "Apresentação de teste",
+            route = "Via de teste", frequency = "Frequência de teste", catalogId = catalog.items.single().id,
+            doseValue = "0.5".toBigDecimal(), doseUnit = "unidade", durationValue = 2.toBigDecimal(),
+            durationUnit = MedicationDurationUnit.DAYS, quantityValue = 3.toBigDecimal(), quantityUnit = "unidades"
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            encounters.savePrescriptionDraft(physician, unit, ready.encounterId, PrescriptionDraft(
+                medications = listOf(prescriptionRequest.copy(quantityValue = "1.5".toBigDecimal()))
+            ))
+        }
         val prescriptionKey = UUID.randomUUID()
         assertEquals(409, assertThrows(ResponseStatusException::class.java) {
             encounters.prescribe(physician, unit, ready.encounterId, prescriptionKey, SendPrescription(0))
         }.statusCode.value())
         val draft = encounters.savePrescriptionDraft(physician, unit, ready.encounterId, PrescriptionDraft(
-            medications = listOf(prescriptionRequest, prescriptionRequest.copy(medicine = "Segundo medicamento sintético"))
+            medications = listOf(prescriptionRequest, prescriptionRequest.copy(catalogId = nextMedicine.id))
         ))
         assertEquals(draft, encounters.prescriptionDraft(physician, unit, ready.encounterId))
         assertEquals(draft, encounters.savePrescriptionDraft(physician, unit, ready.encounterId, draft.copy(version = 0)))
@@ -146,6 +161,10 @@ class PostgresRecordsTest @Autowired constructor(
         val send = SendPrescription(draft.version)
         val prescription = encounters.prescribe(physician, unit, ready.encounterId, prescriptionKey, send)
         assertEquals(draft.medications, prescription.medications)
+        assertEquals(catalog.items.single().name, prescription.medications.first().medicine)
+        assertEquals("0.5 unidade", prescription.medications.first().dose)
+        assertEquals("2 dias", prescription.medications.first().duration)
+        assertEquals("3 unidades", prescription.medications.first().quantity)
         assertTrue(encounters.prescriptionDraft(physician, unit, ready.encounterId).medications.isEmpty())
         assertEquals("Unidade de vídeo sintética", prescription.clinicName)
         assertEquals("Médico sintético", prescription.physicianName)

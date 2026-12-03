@@ -80,6 +80,19 @@ class EncounterRecords(
         return records
     }
 
+    fun searchMedicines(subject: String, unitId: UUID, id: UUID, search: String, limit: Int, offset: Int): CatalogPage {
+        val actor = staff.requireRole(subject, unitId, UnitRole.CLINICIAN)
+        requirePrescriber(encounter(unitId, id), unitId, actor.id)
+        val page = jdbc.sql("""
+            SELECT id, name FROM medication_catalog
+            WHERE strpos(translate(lower(name), :accents, :plain), translate(lower(:search), :accents, :plain)) > 0
+            ORDER BY lower(name), id LIMIT :limit OFFSET :offset
+        """).param("search", search.trim()).param("limit", limit + 1).param("offset", offset)
+            .param("accents", "áàâãäéèêëíìîïóòôõöúùûüç").param("plain", "aaaaaeeeeiiiiooooouuuuc")
+            .query { rs, _ -> CatalogMedicine(rs.getLong("id"), rs.getString("name")) }.list()
+        return CatalogPage(page.take(limit), page.size > limit)
+    }
+
     fun prescriptionDraft(subject: String, unitId: UUID, id: UUID): PrescriptionDraft {
         val actor = staff.requireRole(subject, unitId, UnitRole.CLINICIAN)
         val current = encounter(unitId, id)
@@ -94,11 +107,43 @@ class EncounterRecords(
         requirePrescriber(current, unitId, actor.id)
         requireAssignment(current, actor.id)
         val saved = readPrescriptionDraft(unitId, id)
+        val medications = draft.medications.map { item ->
+            if (item in saved.medications) item else normalizeMedication(item)
+        }
         if (draft.version != saved.version) {
-            if (draft.version == saved.version - 1 && draft.medications == saved.medications) return saved
+            if (draft.version == saved.version - 1 && medications == saved.medications) return saved
             conflict()
         }
-        return writePrescriptionDraft(unitId, id, draft.copy(version = draft.version + 1))
+        return writePrescriptionDraft(unitId, id, PrescriptionDraft(draft.version + 1, medications))
+    }
+
+    private fun normalizeMedication(item: PrescribeMedicine): PrescribeMedicine {
+        val catalogId = requireNotNull(item.catalogId) { "Selecione um medicamento do catálogo." }
+        val name = jdbc.sql("SELECT name FROM medication_catalog WHERE id = :id")
+            .param("id", catalogId).query(String::class.java).optional().orElseThrow {
+                ResponseStatusException(HttpStatus.BAD_REQUEST, "Medicamento não encontrado no catálogo.")
+            }
+        val dose = requireNotNull(item.doseValue).stripTrailingZeros()
+        require(dose.signum() > 0 && dose.scale() <= 3 && dose < java.math.BigDecimal("1000000")) {
+            "Informe uma dose positiva com até três casas decimais."
+        }
+        val duration = positiveMedicationInteger(item.durationValue)
+        val durationUnit = requireNotNull(item.durationUnit)
+        val quantity = positiveMedicationInteger(item.quantityValue)
+        val doseUnit = item.doseUnit?.trim().orEmpty()
+        val quantityUnit = item.quantityUnit?.trim().orEmpty()
+        require(doseUnit.isNotEmpty() && quantityUnit.isNotEmpty()) { "Informe as unidades da dose e da quantidade." }
+        val doseValue = dose.toPlainString()
+        return item.copy(medicine = name, dose = "$doseValue $doseUnit", doseValue = doseValue.toBigDecimal(),
+            doseUnit = doseUnit, durationValue = duration.toBigDecimal(), quantityValue = quantity.toBigDecimal(),
+            duration = "$duration ${if (duration == 1) durationUnit.singular else durationUnit.plural}",
+            quantity = "$quantity $quantityUnit", quantityUnit = quantityUnit)
+    }
+
+    private fun positiveMedicationInteger(value: java.math.BigDecimal?): Int {
+        require(value != null && value.signum() > 0 && value < java.math.BigDecimal("1000000") &&
+            value.stripTrailingZeros().scale() <= 0) { "Duração e quantidade precisam ser inteiros positivos." }
+        return value.intValueExact()
     }
 
     private fun requirePrescriber(encounter: Encounter, unitId: UUID, physicianId: UUID) {

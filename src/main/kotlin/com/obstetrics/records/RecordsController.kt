@@ -110,6 +110,15 @@ class RecordsController(
         @PathVariable encounterId: UUID, @PathVariable prescriptionId: UUID) =
         prescriptionPdf.download(onDatabase { encounters.prescription(jwt.subject, unitId, encounterId, prescriptionId) })
 
+    @GetMapping("/units/{unitId}/encounters/{encounterId}/prescriptions/medications")
+    suspend fun searchMedicines(@AuthenticationPrincipal jwt: Jwt, @PathVariable unitId: UUID, @PathVariable encounterId: UUID,
+        @RequestParam(defaultValue = "") search: String, @RequestParam(defaultValue = "10") limit: Int,
+        @RequestParam(defaultValue = "0") offset: Int) = onDatabase {
+            validatePagination(limit, offset)
+            require(search.length <= 120) { "Termo de busca muito longo." }
+            encounters.searchMedicines(jwt.subject, unitId, encounterId, search, limit, offset)
+        }
+
     @GetMapping("/units/{unitId}/encounters/{encounterId}/prescriptions/draft")
     suspend fun prescriptionDraft(@AuthenticationPrincipal jwt: Jwt, @PathVariable unitId: UUID, @PathVariable encounterId: UUID) =
         onDatabase { encounters.prescriptionDraft(jwt.subject, unitId, encounterId) }

@@ -1,6 +1,7 @@
 package com.obstetrics.records
 
 import com.fasterxml.jackson.databind.ObjectMapper
+import com.fasterxml.jackson.module.kotlin.readValue
 import com.obstetrics.agent.AgentContext
 import com.obstetrics.agent.ObstetricAgentService
 import com.obstetrics.api.dto.SbarResponse
@@ -79,23 +80,76 @@ class EncounterRecords(
         return records
     }
 
+    fun prescriptionDraft(subject: String, unitId: UUID, id: UUID): PrescriptionDraft {
+        val actor = staff.requireRole(subject, unitId, UnitRole.CLINICIAN)
+        val current = encounter(unitId, id)
+        requirePrescriber(current, unitId, actor.id)
+        return readPrescriptionDraft(unitId, id)
+    }
+
     @Transactional
-    fun prescribe(subject: String, unitId: UUID, id: UUID, operation: UUID, request: PrescribeMedicine): Prescription {
+    fun savePrescriptionDraft(subject: String, unitId: UUID, id: UUID, draft: PrescriptionDraft): PrescriptionDraft {
         val actor = staff.requireRole(subject, unitId, UnitRole.CLINICIAN)
         val current = encounter(unitId, id, lock = true)
-        if (current.assignedTo != actor.id) forbidden()
+        requirePrescriber(current, unitId, actor.id)
+        requireAssignment(current, actor.id)
+        val saved = readPrescriptionDraft(unitId, id)
+        if (draft.version != saved.version) {
+            if (draft.version == saved.version - 1 && draft.medications == saved.medications) return saved
+            conflict()
+        }
+        return writePrescriptionDraft(unitId, id, draft.copy(version = draft.version + 1))
+    }
+
+    private fun requirePrescriber(encounter: Encounter, unitId: UUID, physicianId: UUID) {
+        if (encounter.assignedTo != physicianId) forbidden()
+        val allowed = jdbc.sql("""
+            SELECT EXISTS (SELECT 1 FROM professional d
+                WHERE d.id = :actor AND d.active AND d.council = 'CRM'
+                  AND d.registration IS NOT NULL AND d.registration_region IS NOT NULL)
+                AND EXISTS (SELECT 1 FROM teleconsultation t
+                    WHERE t.unit_id = :unit AND t.encounter_id = :encounter)
+        """).param("actor", physicianId).param("unit", unitId).param("encounter", encounter.id)
+            .query(Boolean::class.java).single()
+        if (!allowed) forbidden()
+    }
+
+    private fun readPrescriptionDraft(unitId: UUID, id: UUID): PrescriptionDraft = jdbc.sql("""
+        SELECT version, medications FROM prescription_draft WHERE unit_id = :unit AND encounter_id = :id
+    """).param("unit", unitId).param("id", id).query { rs, _ ->
+        PrescriptionDraft(rs.getLong("version"), mapper.readValue(rs.getString("medications")))
+    }.optional().orElse(PrescriptionDraft())
+
+    private fun writePrescriptionDraft(unitId: UUID, id: UUID, draft: PrescriptionDraft): PrescriptionDraft {
+        jdbc.sql("""
+            INSERT INTO prescription_draft (unit_id, encounter_id, version, medications)
+            VALUES (:unit, :id, :version, CAST(:medications AS jsonb))
+            ON CONFLICT (unit_id, encounter_id) DO UPDATE
+            SET version = EXCLUDED.version, medications = EXCLUDED.medications
+        """).param("unit", unitId).param("id", id).param("version", draft.version)
+            .param("medications", mapper.writeValueAsString(draft.medications)).update()
+        return draft
+    }
+
+    @Transactional
+    fun prescribe(subject: String, unitId: UUID, id: UUID, operation: UUID, request: SendPrescription): Prescription {
+        val actor = staff.requireRole(subject, unitId, UnitRole.CLINICIAN)
+        val current = encounter(unitId, id, lock = true)
+        requirePrescriber(current, unitId, actor.id)
         val existing = prescriptionQuery(unitId, id, "AND id = :operation")
             .param("operation", operation).query { rs, _ -> prescriptionRow(rs) }.optional().orElse(null)
         if (existing != null) {
-            if (existing.medication != request) conflict()
+            if (existing.draftVersion != request.draftVersion) conflict()
             return existing
         }
         requireAssignment(current, actor.id)
+        val draft = readPrescriptionDraft(unitId, id)
+        if (draft.version != request.draftVersion || draft.medications.isEmpty()) conflict()
         val issued = jdbc.sql("""
             INSERT INTO prescription (unit_id, encounter_id, id, physician_id, clinic_name,
-                patient_name, physician_name, registration, registration_region, medication)
+                patient_name, physician_name, registration, registration_region, medication, draft_version)
             SELECT e.unit_id, e.id, :operation, d.id, u.name, p.full_name,
-                d.display_name, d.registration, d.registration_region, CAST(:medication AS jsonb)
+                d.display_name, d.registration, d.registration_region, CAST(:medication AS jsonb), :draftVersion
             FROM encounter e
             JOIN care_unit u ON u.id = e.unit_id
             JOIN patient p ON p.unit_id = e.unit_id AND p.id = e.patient_id
@@ -106,8 +160,9 @@ class EncounterRecords(
                             WHERE t.unit_id = e.unit_id AND t.encounter_id = e.id)
             RETURNING *
         """).param("unit", unitId).param("id", id).param("operation", operation).param("actor", actor.id)
-            .param("medication", mapper.writeValueAsString(request))
+            .param("medication", mapper.writeValueAsString(draft.medications)).param("draftVersion", draft.version)
             .query { rs, _ -> prescriptionRow(rs) }.optional().orElse(null) ?: forbidden()
+        writePrescriptionDraft(unitId, id, PrescriptionDraft(version = draft.version + 1))
         staff.audit(unitId, actor.id, "PRESCRIPTION_ISSUED", operation)
         return issued
     }
@@ -147,7 +202,7 @@ class EncounterRecords(
         rs.getObject("id", UUID::class.java), rs.getObject("issued_at", OffsetDateTime::class.java),
         rs.getString("clinic_name"), rs.getString("patient_name"), rs.getString("physician_name"),
         rs.getString("registration"), rs.getString("registration_region"),
-        mapper.readValue(rs.getString("medication"), PrescribeMedicine::class.java)
+        mapper.readValue(rs.getString("medication")), rs.getObject("draft_version", Long::class.javaObjectType)
     )
 
     @Transactional

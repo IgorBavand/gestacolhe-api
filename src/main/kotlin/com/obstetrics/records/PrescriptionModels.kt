@@ -1,6 +1,9 @@
 package com.obstetrics.records
 
+import com.fasterxml.jackson.annotation.JsonIgnore
+import jakarta.validation.Valid
 import jakarta.validation.constraints.NotBlank
+import jakarta.validation.constraints.PositiveOrZero
 import jakarta.validation.constraints.Size
 import java.time.OffsetDateTime
 import java.util.UUID
@@ -16,6 +19,13 @@ data class PrescribeMedicine(
     @field:Size(max = 400) val instructions: String = ""
 )
 
+data class PrescriptionDraft(
+    @field:PositiveOrZero val version: Long = 0,
+    @field:Valid @field:Size(max = 20) val medications: List<PrescribeMedicine> = emptyList()
+)
+
+data class SendPrescription(@field:PositiveOrZero val draftVersion: Long)
+
 data class Prescription(
     val id: UUID,
     val issuedAt: OffsetDateTime,
@@ -24,5 +34,6 @@ data class Prescription(
     val physicianName: String,
     val registration: String,
     val registrationRegion: String,
-    val medication: PrescribeMedicine
+    val medications: List<PrescribeMedicine>,
+    @get:JsonIgnore val draftVersion: Long?
 )

@@ -53,7 +53,7 @@ const template = {
   schemas: [[
     section('patient-section', 'Dados da paciente', 56),
     field('metadata', 68, 21),
-    section('medicine-section', 'Medicamento prescrito', 91),
+    section('medicine-section', '{medicineSection}', 91),
     { ...field('drug', 103, 14, 14, teal), dynamicFontSize: { min: 9, max: 14, fit: 'vertical' } },
     { ...field('strength', 118, 13), dynamicFontSize: { min: 9, max: 11, fit: 'vertical' } },
     detail('dose', 134),
@@ -71,8 +71,8 @@ const issueDate = new Intl.DateTimeFormat('pt-BR', {
 const compact = (value) => value.replace(/\s+/g, ' ').trim();
 
 async function renderPrescription(prescription, logo) {
-  const drug = prescription.medication;
-  const values = {
+  const inputs = prescription.medications.map((drug, index) => ({
+    medicineSection: `Medicamento ${index + 1} de ${prescription.medications.length}`,
     logo,
     clinic: compact(prescription.clinicName),
     metadata: compact(prescription.patientName) + '\nEmitida em ' + issueDate.format(new Date(prescription.issuedAt)) +
@@ -88,8 +88,8 @@ async function renderPrescription(prescription, logo) {
     physician: compact(prescription.physicianName) +
       '\nCRM-' + prescription.registrationRegion + ' ' + compact(prescription.registration) +
       '\nReferência da receita: ' + prescription.id
-  };
-  return generate({ template, inputs: [values], plugins: { image, text } });
+  }));
+  return generate({ template, inputs, plugins: { image, text } });
 }
 
 

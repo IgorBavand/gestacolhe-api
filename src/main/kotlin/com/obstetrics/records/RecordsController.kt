@@ -110,10 +110,19 @@ class RecordsController(
         @PathVariable encounterId: UUID, @PathVariable prescriptionId: UUID) =
         prescriptionPdf.download(onDatabase { encounters.prescription(jwt.subject, unitId, encounterId, prescriptionId) })
 
+    @GetMapping("/units/{unitId}/encounters/{encounterId}/prescriptions/draft")
+    suspend fun prescriptionDraft(@AuthenticationPrincipal jwt: Jwt, @PathVariable unitId: UUID, @PathVariable encounterId: UUID) =
+        onDatabase { encounters.prescriptionDraft(jwt.subject, unitId, encounterId) }
+
+    @PutMapping("/units/{unitId}/encounters/{encounterId}/prescriptions/draft")
+    suspend fun savePrescriptionDraft(@AuthenticationPrincipal jwt: Jwt, @PathVariable unitId: UUID, @PathVariable encounterId: UUID,
+        @Valid @RequestBody draft: PrescriptionDraft) =
+        onDatabase { encounters.savePrescriptionDraft(jwt.subject, unitId, encounterId, draft) }
+
     @PostMapping("/units/{unitId}/encounters/{encounterId}/prescriptions")
     @ResponseStatus(HttpStatus.CREATED)
     suspend fun prescribe(@AuthenticationPrincipal jwt: Jwt, @PathVariable unitId: UUID, @PathVariable encounterId: UUID,
-        @RequestHeader("Idempotency-Key") operation: UUID, @Valid @RequestBody request: PrescribeMedicine) =
+        @RequestHeader("Idempotency-Key") operation: UUID, @Valid @RequestBody request: SendPrescription) =
         onDatabase { encounters.prescribe(jwt.subject, unitId, encounterId, operation, request) }
 
     @PostMapping("/units/{unitId}/encounters/{encounterId}/claim")

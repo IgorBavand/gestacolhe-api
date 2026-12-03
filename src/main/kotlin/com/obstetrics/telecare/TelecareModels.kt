@@ -19,6 +19,7 @@ data class Teleconsultation(
     val finishedAt: OffsetDateTime?,
     val encounterId: UUID? = null,
     val canJoinVideo: Boolean = false,
+    val canRejoinVideo: Boolean = false,
     val hasPrescriptions: Boolean = false,
     val videoStatusUnavailable: Boolean = false
 )
@@ -33,6 +34,11 @@ data class PatientConsultationSummary(
 )
 
 data class PatientConsultationHistory(val consultations: List<PatientConsultationSummary>, val hasMore: Boolean)
+
+internal data class PatientRoomAccess(
+    val physicianPresent: Boolean = false,
+    val patientPreviouslyJoined: Boolean = false
+)
 
 data class VideoAccess(val token: String, val roomSid: String, val expiresAt: Instant)
 

@@ -64,17 +64,29 @@ class TwilioVideoTest {
     }
 
     @Test
-    fun `matches only the connected physician in the selected room`() = runBlocking {
+    fun `a patient who already joined can return while the physician is absent`() = runBlocking {
+        var physicianPresent = false
+        var patientPreviouslyJoined = false
         val builder = WebClient.builder().exchangeFunction { request ->
             assertEquals("/v1/Rooms/$sid/Participants", request.url().path)
-            assertEquals("Status=connected", request.url().query)
+            val participants = when (request.url().query) {
+                "Status=connected" -> if (physicianPresent)
+                    """[{"identity":"physician-test","status":"connected"}]""" else "[]"
+                "Status=disconnected&Identity=patient-test" -> if (patientPreviouslyJoined)
+                    """[{"identity":"patient-test","status":"disconnected"}]"""
+                    else """[{"identity":"other-patient","status":"disconnected"}]"""
+                else -> error("Unexpected participant filter")
+            }
             Mono.just(ClientResponse.create(HttpStatus.OK).header("Content-Type", "application/json")
-                .body("""{"participants":[{"identity":"physician-away","status":"disconnected"},{"identity":"physician-here","status":"connected"}]}""").build())
+                .body("""{"participants":$participants}""").build())
         }
         val video = TwilioVideo(properties, clock, builder)
-        assertFalse(video.isParticipantConnected(sid, "physician-away"))
-        assertFalse(video.isParticipantConnected(sid, "physician-other"))
-        assertTrue(video.isParticipantConnected(sid, "physician-here"))
+        assertEquals(PatientRoomAccess(), video.patientRoomAccess(sid, "physician-test", "patient-test"))
+        physicianPresent = true
+        assertEquals(PatientRoomAccess(physicianPresent = true), video.patientRoomAccess(sid, "physician-test", "patient-test"))
+        physicianPresent = false
+        patientPreviouslyJoined = true
+        assertEquals(PatientRoomAccess(patientPreviouslyJoined = true), video.patientRoomAccess(sid, "physician-test", "patient-test"))
     }
 
     @Test

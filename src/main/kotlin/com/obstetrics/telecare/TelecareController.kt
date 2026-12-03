@@ -89,8 +89,9 @@ class TelecareController(
 
     @PostMapping("/units/{unitId}/telecare/patient/{id}/video-token")
     suspend fun patientToken(@AuthenticationPrincipal jwt: Jwt, @PathVariable unitId: UUID, @PathVariable id: UUID): VideoAccess {
-        val record = database { records.patientRecord(jwt.subject, unitId, id) }
-        if (!canPatientJoin(record)) conflict()
+        val record = reconcileCompletedRoom(database { records.patientRecord(jwt.subject, unitId, id) })
+        val access = patientRoomAccess(record)
+        if (!access.physicianPresent && !access.patientPreviouslyJoined) conflict()
         return token(database { records.patientRecord(jwt.subject, unitId, id) }, "patient")
     }
 
@@ -100,7 +101,9 @@ class TelecareController(
         } ?: false
         return try {
             val current = reconcileCompletedRoom(record)
-            current.patientView().copy(canJoinVideo = canPatientJoin(current), hasPrescriptions = hasPrescriptions)
+            val access = patientRoomAccess(current)
+            current.patientView().copy(canJoinVideo = access.physicianPresent,
+                canRejoinVideo = access.patientPreviouslyJoined, hasPrescriptions = hasPrescriptions)
         } catch (error: ResponseStatusException) {
             if (error.statusCode != HttpStatus.SERVICE_UNAVAILABLE) throw error
             record.patientView().copy(hasPrescriptions = hasPrescriptions, videoStatusUnavailable = true)
@@ -113,9 +116,10 @@ class TelecareController(
         return if (video.isRoomCompleted(sid)) database { records.recordCompletedRoom(record) } else record
     }
 
-    private suspend fun canPatientJoin(record: TelecareRecord): Boolean =
-        record.status == TeleconsultationStatus.READY &&
-            video.isParticipantConnected(record.roomSid!!, "physician-${record.id}")
+    private suspend fun patientRoomAccess(record: TelecareRecord): PatientRoomAccess =
+        if (record.status == TeleconsultationStatus.READY)
+            video.patientRoomAccess(record.roomSid!!, "physician-${record.id}", "patient-${record.id}")
+        else PatientRoomAccess()
 
     @GetMapping("/units/{unitId}/telecare/physician/queue")
     suspend fun waiting(@AuthenticationPrincipal jwt: Jwt, @PathVariable unitId: UUID) =

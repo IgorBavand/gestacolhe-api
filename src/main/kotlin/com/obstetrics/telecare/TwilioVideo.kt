@@ -103,15 +103,26 @@ class TwilioVideo(private val properties: TwilioVideoProperties, private val clo
         }
     }
 
-    suspend fun isParticipantConnected(sid: String, identity: String): Boolean = call("check room participants") {
-        val response = client.get()
-            .uri { it.path("/Rooms/{sid}/Participants").queryParam("Status", "connected").build(sid) }
-            .headers { it.setBasicAuth(properties.apiKeySid, properties.apiKeySecret) }
-            .retrieve().awaitBody<JsonNode>()
-        response.path("participants").any { participant ->
-            participant.path("identity").asText() == identity && participant.path("status").asText() == "connected"
+    internal suspend fun patientRoomAccess(sid: String, physician: String, patient: String): PatientRoomAccess =
+        call("check room participants") {
+            val connected = participants(sid, "connected")
+            if (connected.any { it.path("identity").asText() == physician && it.path("status").asText() == "connected" }) {
+                return@call PatientRoomAccess(physicianPresent = true)
+            }
+            val previouslyJoined = connected.any { it.path("identity").asText() == patient } ||
+                participants(sid, "disconnected", patient).any {
+                    it.path("identity").asText() == patient && it.path("status").asText() == "disconnected"
+                }
+            PatientRoomAccess(patientPreviouslyJoined = previouslyJoined)
         }
-    }
+
+    private suspend fun participants(sid: String, status: String, identity: String? = null) = client.get()
+        .uri { builder ->
+            builder.path("/Rooms/{sid}/Participants").queryParam("Status", status)
+            if (identity != null) builder.queryParam("Identity", identity)
+            builder.build(sid)
+        }.headers { it.setBasicAuth(properties.apiKeySid, properties.apiKeySecret) }
+        .retrieve().awaitBody<JsonNode>().path("participants")
 
     fun access(sid: String, identity: String): VideoAccess {
         requireConfiguration()

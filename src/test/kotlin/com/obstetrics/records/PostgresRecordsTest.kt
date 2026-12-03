@@ -186,8 +186,15 @@ class PostgresRecordsTest @Autowired constructor(
         assertEquals(404, assertThrows(ResponseStatusException::class.java) {
             runBlocking { telecareController.patientPrescriptions(otherJwt, unit, ready.id) }
         }.statusCode.value())
+        assertEquals(409, assertThrows(ResponseStatusException::class.java) {
+            encounters.close(physician, unit, ready.encounterId)
+        }.statusCode.value())
         assertEquals(TeleconsultationStatus.CLOSING, telecare.beginClose(physician, unit, claim.id).status)
         assertEquals(TeleconsultationStatus.CLOSED, telecare.finishClose(physician, unit, claim.id).status)
+        assertEquals(EncounterStatus.IN_TRIAGE, encounters.get(physician, unit, ready.encounterId, 20, 0).encounter.status)
+        assertFalse(runBlocking { telecareController.patientStatus(patientJwt, unit, ready.id) }.consultationFinalized)
+        assertEquals(EncounterStatus.CLOSED, encounters.close(physician, unit, ready.encounterId).status)
+        assertTrue(runBlocking { telecareController.patientStatus(patientJwt, unit, ready.id) }.consultationFinalized)
         val patientHistory = telecare.patientHistory(patient, 10, 0).consultations.single()
         assertTrue(patientHistory.hasPrescriptions)
         assertEquals("Médico sintético", patientHistory.physicianName)

@@ -21,7 +21,8 @@ data class Teleconsultation(
     val canJoinVideo: Boolean = false,
     val canRejoinVideo: Boolean = false,
     val hasPrescriptions: Boolean = false,
-    val videoStatusUnavailable: Boolean = false
+    val videoStatusUnavailable: Boolean = false,
+    val consultationFinalized: Boolean = false
 )
 
 data class PatientConsultationSummary(

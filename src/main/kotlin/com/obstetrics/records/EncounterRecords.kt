@@ -232,6 +232,9 @@ class EncounterRecords(
         prescriptionQuery(unitId, encounterId, "AND id = :prescription")
             .param("prescription", prescriptionId).query { rs, _ -> prescriptionRow(rs) }.optional().orElse(null) ?: missing()
 
+    internal fun isEncounterClosed(unitId: UUID, id: UUID): Boolean =
+        encounter(unitId, id).status == EncounterStatus.CLOSED
+
     internal fun hasPrescriptions(unitId: UUID, id: UUID): Boolean =
         jdbc.sql("SELECT EXISTS (SELECT 1 FROM prescription WHERE unit_id = :unit AND encounter_id = :encounter)")
             .param("unit", unitId).param("encounter", id).query(Boolean::class.java).single()
@@ -270,7 +273,14 @@ class EncounterRecords(
         val current = encounter(unitId, id, lock = true)
         if (current.assignedTo != actor.id) forbidden()
         if (current.status == EncounterStatus.CLOSED) return current
-        if (current.status != EncounterStatus.TRIAGED) conflict()
+        val videoStatus = jdbc.sql("""
+            SELECT status FROM teleconsultation WHERE unit_id = :unit AND encounter_id = :id
+        """).param("unit", unitId).param("id", id).query(String::class.java).optional().orElse(null)
+        if (videoStatus == null) {
+            if (current.status != EncounterStatus.TRIAGED) conflict()
+        } else if (videoStatus != "CLOSED" || current.status !in setOf(EncounterStatus.IN_TRIAGE, EncounterStatus.TRIAGED)) {
+            conflict()
+        }
         jdbc.sql("""
             UPDATE encounter SET status = 'CLOSED', closed_at = now(), version = version + 1
             WHERE unit_id = :unit AND id = :id

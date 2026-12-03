@@ -102,8 +102,12 @@ class TelecareController(
         return try {
             val current = reconcileCompletedRoom(record)
             val access = patientRoomAccess(current)
+            val finalized = if (current.status == TeleconsultationStatus.CLOSED) {
+                current.view.encounterId?.let { id -> database { encounters.isEncounterClosed(current.unitId, id) } } ?: false
+            } else false
             current.patientView().copy(canJoinVideo = access.physicianPresent,
-                canRejoinVideo = access.patientPreviouslyJoined, hasPrescriptions = hasPrescriptions)
+                canRejoinVideo = access.patientPreviouslyJoined, hasPrescriptions = hasPrescriptions,
+                consultationFinalized = finalized)
         } catch (error: ResponseStatusException) {
             if (error.statusCode != HttpStatus.SERVICE_UNAVAILABLE) throw error
             record.patientView().copy(hasPrescriptions = hasPrescriptions, videoStatusUnavailable = true)

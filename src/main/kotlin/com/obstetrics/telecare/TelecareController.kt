@@ -121,6 +121,14 @@ class TelecareController(
             video.patientRoomAccess(record.roomSid!!, "physician-${record.id}", "patient-${record.id}")
         else PatientRoomAccess()
 
+    @GetMapping("/units/{unitId}/telecare/physician/history")
+    suspend fun physicianHistory(@AuthenticationPrincipal jwt: Jwt, @PathVariable unitId: UUID,
+        @RequestParam(defaultValue = "10") limit: Int, @RequestParam(defaultValue = "0") offset: Int) =
+        database {
+            require(limit in 1..50 && offset >= 0) { "Paginação inválida." }
+            records.physicianHistory(jwt.subject, unitId, limit, offset)
+        }
+
     @GetMapping("/units/{unitId}/telecare/physician/queue")
     suspend fun waiting(@AuthenticationPrincipal jwt: Jwt, @PathVariable unitId: UUID) =
         database { records.physicianQueue(jwt.subject, unitId) }

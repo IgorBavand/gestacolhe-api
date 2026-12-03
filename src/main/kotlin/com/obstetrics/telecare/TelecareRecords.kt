@@ -47,14 +47,16 @@ class TelecareRecords(private val jdbc: JdbcClient, private val staff: StaffDire
         return patientActive(subject, unitId) ?: conflict()
     }
 
-    fun patientHistory(subject: String, limit: Int, offset: Int): PatientConsultationHistory {
+    fun patientHistory(subject: String, limit: Int, offset: Int): ConsultationHistory<PatientConsultationSummary> {
         val consultations = jdbc.sql("""
-            SELECT t.id, t.unit_id, u.name AS unit_name, t.status, t.requested_at,
+            SELECT t.id, t.unit_id, u.name AS unit_name, t.status, t.requested_at, t.finished_at,
+                   d.display_name AS physician_name,
                    EXISTS (SELECT 1 FROM prescription rx
                            WHERE rx.unit_id = t.unit_id AND rx.encounter_id = t.encounter_id) AS has_prescriptions
             FROM patient_identity p
             JOIN teleconsultation t ON t.unit_id = p.unit_id AND t.patient_id = p.patient_id
             JOIN care_unit u ON u.id = t.unit_id
+            LEFT JOIN professional d ON d.id = t.physician_id
             WHERE p.subject = :subject AND t.status IN ('CLOSED', 'CANCELLED')
             ORDER BY t.requested_at DESC, t.id DESC
             LIMIT :limit OFFSET :offset
@@ -62,9 +64,32 @@ class TelecareRecords(private val jdbc: JdbcClient, private val staff: StaffDire
             .query { rs, _ ->
                 PatientConsultationSummary(rs.getObject("id", UUID::class.java), rs.getObject("unit_id", UUID::class.java),
                     rs.getString("unit_name"), TeleconsultationStatus.valueOf(rs.getString("status")),
-                    rs.getObject("requested_at", OffsetDateTime::class.java), rs.getBoolean("has_prescriptions"))
+                    rs.getObject("requested_at", OffsetDateTime::class.java), rs.getBoolean("has_prescriptions"),
+                    rs.getObject("finished_at", OffsetDateTime::class.java), rs.getString("physician_name"))
             }.list()
-        return PatientConsultationHistory(consultations.take(limit), consultations.size > limit)
+        return ConsultationHistory(consultations.take(limit), consultations.size > limit)
+    }
+
+    fun physicianHistory(subject: String, unitId: UUID, limit: Int, offset: Int): ConsultationHistory<PhysicianConsultationSummary> {
+        val physicianId = physician(subject, unitId)
+        val consultations = jdbc.sql("""
+            SELECT t.id, t.unit_id, u.name AS unit_name, t.encounter_id, p.full_name,
+                   t.status, t.requested_at, t.finished_at
+            FROM teleconsultation t
+            JOIN care_unit u ON u.id = t.unit_id
+            JOIN patient p ON p.unit_id = t.unit_id AND p.id = t.patient_id
+            WHERE t.unit_id = :unit AND t.physician_id = :physician AND t.status = 'CLOSED'
+            ORDER BY t.requested_at DESC, t.id DESC
+            LIMIT :limit OFFSET :offset
+        """).param("unit", unitId).param("physician", physicianId).param("limit", limit + 1).param("offset", offset)
+            .query { rs, _ ->
+                PhysicianConsultationSummary(rs.getObject("id", UUID::class.java), rs.getObject("unit_id", UUID::class.java),
+                    rs.getString("unit_name"), rs.getObject("encounter_id", UUID::class.java), rs.getString("full_name"),
+                    TeleconsultationStatus.valueOf(rs.getString("status")),
+                    rs.getObject("requested_at", OffsetDateTime::class.java),
+                    rs.getObject("finished_at", OffsetDateTime::class.java))
+            }.list()
+        return ConsultationHistory(consultations.take(limit), consultations.size > limit)
     }
 
     fun patientActive(subject: String, unitId: UUID): Teleconsultation? =

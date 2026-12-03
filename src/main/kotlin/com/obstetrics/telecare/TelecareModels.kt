@@ -30,10 +30,23 @@ data class PatientConsultationSummary(
     val unitName: String,
     val status: TeleconsultationStatus,
     val requestedAt: OffsetDateTime,
-    val hasPrescriptions: Boolean
+    val hasPrescriptions: Boolean,
+    val finishedAt: OffsetDateTime?,
+    val physicianName: String?
 )
 
-data class PatientConsultationHistory(val consultations: List<PatientConsultationSummary>, val hasMore: Boolean)
+data class PhysicianConsultationSummary(
+    val id: UUID,
+    val unitId: UUID,
+    val unitName: String,
+    val encounterId: UUID,
+    val patientName: String,
+    val status: TeleconsultationStatus,
+    val requestedAt: OffsetDateTime,
+    val finishedAt: OffsetDateTime?
+)
+
+data class ConsultationHistory<T>(val consultations: List<T>, val hasMore: Boolean)
 
 internal data class PatientRoomAccess(
     val physicianPresent: Boolean = false,
